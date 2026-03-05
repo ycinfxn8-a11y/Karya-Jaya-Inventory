@@ -1,1854 +1,1601 @@
 // ============================================================
-//  KARYA JAYA INVENTORY — main.js
+//  KARYA JAYA INVENTORY — main.js  (v2)
 //  Vite + Vanilla JS + Appwrite
-//  Sistem Informasi Akuntansi Inventory (Metode FIFO)
+//  - Master Supplier (CRUD)
+//  - Pembelian master-detail (header + baris barang)
+//  - Penjualan master-detail (header + baris barang FIFO)
 // ============================================================
 
 import { Client, Account, Databases, Query, ID } from 'appwrite'
 
-// ─── APPWRITE CONFIG ─────────────────────────────────────────
-const APPWRITE_ENDPOINT = import.meta.env.VITE_APPWRITE_ENDPOINT   || 'https://cloud.appwrite.io/v1'
-const APPWRITE_PROJECT_ID = import.meta.env.VITE_APPWRITE_PROJECT_ID || 'YOUR_PROJECT_ID'
-const DATABASE_ID = import.meta.env.VITE_APPWRITE_DB_ID ||'karya_jaya_db'
+// ─── CONFIG ──────────────────────────────────────────────────
+const APPWRITE_ENDPOINT  = import.meta.env.VITE_APPWRITE_ENDPOINT   || 'https://cloud.appwrite.io/v1'
+const APPWRITE_PROJECT   = import.meta.env.VITE_APPWRITE_PROJECT_ID || 'YOUR_PROJECT_ID'   // ← ganti
+const DB                 = 'karya_jaya_db'
 
 const C = {
-  BARANG: 'barang',
-  SUPPLIER: 'supplier',
-  PELANGGAN: 'pelanggan',
-  PEMBELIAN: 'pembelian',
-  DETAIL_PEMBELIAN: 'detail_pembelian',
-  PENJUALAN: 'penjualan',
-  DETAIL_PENJUALAN: 'detail_penjualan',
-  KARTU_STOK: 'kartu_stok_fifo',
-  LAPORAN: 'laporan_keuangan',
+  BARANG           : 'barang',
+  SUPPLIER         : 'supplier',
+  PELANGGAN        : 'pelanggan',
+  PEMBELIAN        : 'pembelian',
+  DETAIL_PEMBELIAN : 'detail_pembelian',
+  PENJUALAN        : 'penjualan',
+  DETAIL_PENJUALAN : 'detail_penjualan',
+  KARTU_STOK       : 'kartu_stok_fifo',
+  LAPORAN          : 'laporan_keuangan',
 }
 
-const client = new Client().setEndpoint(APPWRITE_ENDPOINT).setProject(APPWRITE_PROJECT_ID)
+const client  = new Client().setEndpoint(APPWRITE_ENDPOINT).setProject(APPWRITE_PROJECT)
 const account = new Account(client)
-const db = new Databases(client)
+const db      = new Databases(client)
 
 // ─── STATE ───────────────────────────────────────────────────
-let state = {
-  user: null,
-  page: 'login',       // login | forgot | dashboard | barang | pembelian | penjualan | laporan | stok
-  loading: false,
-  toast: null,
-  sidebar: false,
+let S = {
+  user        : null,
+  page        : 'login',
+  loading     : false,
+  toast       : null,
+  sidebar     : false,
+  search      : '',
+  modal       : null,   // { type, data }
+  // master-detail draft (in-memory saat form terbuka)
+  draft       : null,   // { header:{}, rows:[] }
   data: {
     barang: [], supplier: [], pelanggan: [],
-    pembelian: [], penjualan: [], kartuStok: [],
+    pembelian: [], penjualan: [],
+    detailPembelian: [], detailPenjualan: [],
+    kartuStok: [], laporan: [],
     dashStats: null,
   },
-  modal: null,         // { type, data }
-  tableFilter: '',
 }
 
 // ─── ROUTER ──────────────────────────────────────────────────
-const navigate = (page, opts = {}) => {
-  state.page = page
-  state.sidebar = false
-  state.tableFilter = ''
-  if (opts.data) state.data = { ...state.data, ...opts.data }
+const go = (page) => {
+  S.page    = page
+  S.sidebar = false
+  S.search  = ''
+  S.modal   = null
+  S.draft   = null
   render()
-  if (page === 'dashboard') loadDashboard()
-  if (page === 'barang') loadBarang()
-  if (page === 'pembelian') loadPembelian()
-  if (page === 'penjualan') loadPenjualan()
-  if (page === 'stok') loadKartuStok()
-  if (page === 'laporan') loadLaporan()
-  window.scrollTo(0, 0)
+  const loaders = {
+    dashboard : loadDashboard,
+    barang    : loadBarang,
+    supplier  : loadSupplier,
+    pembelian : loadPembelian,
+    penjualan : loadPenjualan,
+    stok      : loadKartuStok,
+    laporan   : loadLaporan,
+  }
+  loaders[page]?.()
+  window.scrollTo(0,0)
 }
 
 // ─── TOAST ───────────────────────────────────────────────────
-const showToast = (msg, type = 'success') => {
-  state.toast = { msg, type }
+const toast = (msg, type = 'ok') => {
+  S.toast = { msg, type }
   render()
-  setTimeout(() => { state.toast = null; render() }, 3500)
+  setTimeout(() => { S.toast = null; render() }, 3500)
 }
+
+// ─── LOADING ─────────────────────────────────────────────────
+const busy = (v) => { S.loading = v; render() }
 
 // ─── AUTH ─────────────────────────────────────────────────────
 const checkSession = async () => {
-  try {
-    state.user = await account.get()
-    navigate('dashboard')
-  } catch {
-    navigate('login')
-  }
+  try   { S.user = await account.get(); go('dashboard') }
+  catch { go('login') }
 }
 
-const login = async (email, password) => {
-  setLoading(true)
+const login = async (email, pass) => {
+  busy(true)
   try {
-    await account.createEmailPasswordSession(email, password)
-    state.user = await account.get()
-    showToast(`Selamat datang, ${state.user.name || state.user.email}!`)
-    navigate('dashboard')
-  } catch (e) {
-    showToast(e.message || 'Login gagal. Periksa email & password.', 'error')
-  } finally {
-    setLoading(false)
-  }
+    await account.createEmailPasswordSession(email, pass)
+    S.user = await account.get()
+    toast(`Selamat datang, ${S.user.name || S.user.email}!`)
+    go('dashboard')
+  } catch(e) { toast(e.message || 'Login gagal.', 'err') }
+  finally { busy(false) }
 }
 
 const logout = async () => {
-  try {
-    await account.deleteSession('current')
-  } catch {}
-  state.user = null
-  navigate('login')
-  showToast('Berhasil keluar.')
+  try { await account.deleteSession('current') } catch {}
+  S.user = null; go('login'); toast('Berhasil keluar.')
 }
 
-const forgotPassword = async (email) => {
-  setLoading(true)
+const forgotPw = async (email) => {
+  busy(true)
   try {
-    await account.createRecovery(email, `${window.location.origin}/reset`)
-    showToast('Email reset password telah dikirim. Cek inbox Anda.')
-    navigate('login')
-  } catch (e) {
-    showToast(e.message || 'Gagal mengirim email reset.', 'error')
-  } finally {
-    setLoading(false)
-  }
+    await account.createRecovery(email, `${location.origin}/reset`)
+    toast('Link reset dikirim. Cek inbox Anda.')
+    go('login')
+  } catch(e) { toast(e.message || 'Gagal mengirim email.', 'err') }
+  finally { busy(false) }
 }
 
-const setLoading = (v) => { state.loading = v; render() }
-
-// ─── DATA LOADERS ─────────────────────────────────────────────
+// ─── LOADERS ─────────────────────────────────────────────────
 const loadDashboard = async () => {
   try {
     const [barang, pembelian, penjualan] = await Promise.all([
-      db.listDocuments(DATABASE_ID, C.BARANG, [Query.limit(100)]),
-      db.listDocuments(DATABASE_ID, C.PEMBELIAN, [Query.orderDesc('$createdAt'), Query.limit(5)]),
-      db.listDocuments(DATABASE_ID, C.PENJUALAN, [Query.orderDesc('$createdAt'), Query.limit(5)]),
+      db.listDocuments(DB, C.BARANG,    [Query.limit(200)]),
+      db.listDocuments(DB, C.PEMBELIAN, [Query.orderDesc('$createdAt'), Query.limit(5)]),
+      db.listDocuments(DB, C.PENJUALAN, [Query.orderDesc('$createdAt'), Query.limit(5)]),
     ])
-    const totalNilaiStok = barang.documents.reduce((s, b) => s + (b.stok_sekarang * b.harga_jual || 0), 0)
-    const totalPenjualanBulan = penjualan.documents.reduce((s, p) => s + (p.total_harga_jual || 0), 0)
-    const totalLabaBulan = penjualan.documents.reduce((s, p) => s + (p.laba_kotor || 0), 0)
-    state.data.dashStats = {
-      jumlahBarang: barang.total,
-      nilaiStok: totalNilaiStok,
-      penjualanBulan: totalPenjualanBulan,
-      labaBulan: totalLabaBulan,
-      recentPembelian: pembelian.documents,
-      recentPenjualan: penjualan.documents,
+    S.data.dashStats = {
+      jumlahBarang    : barang.total,
+      nilaiStok       : barang.documents.reduce((s,b) => s + (b.stok_sekarang*(b.harga_jual||0)), 0),
+      totalPenjualan  : penjualan.documents.reduce((s,p) => s + (p.total_harga_jual||0), 0),
+      totalLaba       : penjualan.documents.reduce((s,p) => s + (p.laba_kotor||0), 0),
+      recentPembelian : pembelian.documents,
+      recentPenjualan : penjualan.documents,
     }
     render()
-  } catch (e) { showToast('Gagal memuat dashboard.', 'error') }
+  } catch { toast('Gagal memuat dashboard.','err') }
 }
 
 const loadBarang = async () => {
-  setLoading(true)
+  busy(true)
   try {
-    const r = await db.listDocuments(DATABASE_ID, C.BARANG, [Query.orderAsc('nama_barang'), Query.limit(100)])
-    state.data.barang = r.documents; render()
-  } catch { showToast('Gagal memuat data barang.', 'error') }
-  finally { setLoading(false) }
+    const r = await db.listDocuments(DB, C.BARANG, [Query.orderAsc('nama_barang'), Query.limit(200)])
+    S.data.barang = r.documents; render()
+  } catch { toast('Gagal memuat barang.','err') }
+  finally { busy(false) }
+}
+
+const loadSupplier = async () => {
+  busy(true)
+  try {
+    const r = await db.listDocuments(DB, C.SUPPLIER, [Query.orderAsc('nama_supplier'), Query.limit(200)])
+    S.data.supplier = r.documents; render()
+  } catch { toast('Gagal memuat supplier.','err') }
+  finally { busy(false) }
 }
 
 const loadPembelian = async () => {
-  setLoading(true)
+  busy(true)
   try {
-    const [p, s] = await Promise.all([
-      db.listDocuments(DATABASE_ID, C.PEMBELIAN, [Query.orderDesc('tanggal_pembelian'), Query.limit(100)]),
-      db.listDocuments(DATABASE_ID, C.SUPPLIER, [Query.orderAsc('nama_supplier'), Query.limit(100)]),
+    const [p, s, b] = await Promise.all([
+      db.listDocuments(DB, C.PEMBELIAN, [Query.orderDesc('tanggal_pembelian'), Query.limit(200)]),
+      db.listDocuments(DB, C.SUPPLIER,  [Query.orderAsc('nama_supplier'), Query.limit(200)]),
+      db.listDocuments(DB, C.BARANG,    [Query.orderAsc('nama_barang'), Query.limit(200)]),
     ])
-    state.data.pembelian = p.documents
-    state.data.supplier = s.documents
+    S.data.pembelian = p.documents
+    S.data.supplier  = s.documents
+    S.data.barang    = b.documents
     render()
-  } catch { showToast('Gagal memuat data pembelian.', 'error') }
-  finally { setLoading(false) }
+  } catch { toast('Gagal memuat pembelian.','err') }
+  finally { busy(false) }
 }
 
 const loadPenjualan = async () => {
-  setLoading(true)
+  busy(true)
   try {
     const [p, b, pl] = await Promise.all([
-      db.listDocuments(DATABASE_ID, C.PENJUALAN, [Query.orderDesc('tanggal_penjualan'), Query.limit(100)]),
-      db.listDocuments(DATABASE_ID, C.BARANG, [Query.orderAsc('nama_barang'), Query.limit(100)]),
-      db.listDocuments(DATABASE_ID, C.PELANGGAN, [Query.orderAsc('nama_pelanggan'), Query.limit(100)]),
+      db.listDocuments(DB, C.PENJUALAN,  [Query.orderDesc('tanggal_penjualan'), Query.limit(200)]),
+      db.listDocuments(DB, C.BARANG,     [Query.orderAsc('nama_barang'), Query.limit(200)]),
+      db.listDocuments(DB, C.PELANGGAN,  [Query.orderAsc('nama_pelanggan'), Query.limit(200)]),
     ])
-    state.data.penjualan = p.documents
-    state.data.barang = b.documents
-    state.data.pelanggan = pl.documents
+    S.data.penjualan  = p.documents
+    S.data.barang     = b.documents
+    S.data.pelanggan  = pl.documents
     render()
-  } catch { showToast('Gagal memuat data penjualan.', 'error') }
-  finally { setLoading(false) }
+  } catch { toast('Gagal memuat penjualan.','err') }
+  finally { busy(false) }
 }
 
 const loadKartuStok = async () => {
-  setLoading(true)
+  busy(true)
   try {
     const [ks, b] = await Promise.all([
-      db.listDocuments(DATABASE_ID, C.KARTU_STOK, [Query.orderDesc('tanggal'), Query.limit(200)]),
-      db.listDocuments(DATABASE_ID, C.BARANG, [Query.orderAsc('nama_barang'), Query.limit(100)]),
+      db.listDocuments(DB, C.KARTU_STOK, [Query.orderDesc('tanggal'), Query.limit(300)]),
+      db.listDocuments(DB, C.BARANG,     [Query.orderAsc('nama_barang'), Query.limit(200)]),
     ])
-    state.data.kartuStok = ks.documents
-    state.data.barang = b.documents
+    S.data.kartuStok = ks.documents
+    S.data.barang    = b.documents
     render()
-  } catch { showToast('Gagal memuat kartu stok.', 'error') }
-  finally { setLoading(false) }
+  } catch { toast('Gagal memuat kartu stok.','err') }
+  finally { busy(false) }
 }
 
 const loadLaporan = async () => {
-  setLoading(true)
+  busy(true)
   try {
-    const r = await db.listDocuments(DATABASE_ID, C.LAPORAN, [Query.orderDesc('periode'), Query.limit(50)])
-    state.data.laporan = r.documents; render()
-  } catch { showToast('Gagal memuat laporan.', 'error') }
-  finally { setLoading(false) }
+    const r = await db.listDocuments(DB, C.LAPORAN, [Query.orderDesc('periode'), Query.limit(100)])
+    S.data.laporan = r.documents; render()
+  } catch { toast('Gagal memuat laporan.','err') }
+  finally { busy(false) }
 }
 
-// ─── CRUD ─────────────────────────────────────────────────────
-const saveBarang = async (data, id = null) => {
-  setLoading(true)
+// load detail rows for view modal
+const loadDetailPembelian = async (pembelianId) => {
   try {
-    if (id) await db.updateDocument(DATABASE_ID, C.BARANG, id, data)
-    else await db.createDocument(DATABASE_ID, C.BARANG, ID.unique(), data)
-    showToast(id ? 'Data barang diperbarui.' : 'Barang berhasil ditambahkan.')
-    state.modal = null
-    loadBarang()
-  } catch (e) { showToast(e.message || 'Gagal menyimpan barang.', 'error') }
-  finally { setLoading(false) }
+    const r = await db.listDocuments(DB, C.DETAIL_PEMBELIAN,
+      [Query.equal('pembelian_id', pembelianId), Query.limit(100)])
+    return r.documents
+  } catch { return [] }
+}
+
+const loadDetailPenjualan = async (penjualanId) => {
+  try {
+    const r = await db.listDocuments(DB, C.DETAIL_PENJUALAN,
+      [Query.equal('penjualan_id', penjualanId), Query.limit(100)])
+    return r.documents
+  } catch { return [] }
+}
+
+// ─── CRUD: SUPPLIER ──────────────────────────────────────────
+const saveSupplier = async (data, id = null) => {
+  busy(true)
+  try {
+    if (id) await db.updateDocument(DB, C.SUPPLIER, id, data)
+    else    await db.createDocument(DB, C.SUPPLIER, ID.unique(), data)
+    toast(id ? 'Supplier diperbarui.' : 'Supplier ditambahkan.')
+    S.modal = null; loadSupplier()
+  } catch(e) { toast(e.message || 'Gagal menyimpan supplier.','err') }
+  finally { busy(false) }
+}
+
+const deleteSupplier = async (id) => {
+  if (!confirm('Hapus supplier ini?')) return
+  busy(true)
+  try {
+    await db.deleteDocument(DB, C.SUPPLIER, id)
+    toast('Supplier dihapus.'); loadSupplier()
+  } catch(e) { toast(e.message || 'Gagal menghapus.','err') }
+  finally { busy(false) }
+}
+
+// ─── CRUD: BARANG ─────────────────────────────────────────────
+const saveBarang = async (data, id = null) => {
+  busy(true)
+  try {
+    if (id) await db.updateDocument(DB, C.BARANG, id, data)
+    else    await db.createDocument(DB, C.BARANG, ID.unique(), data)
+    toast(id ? 'Barang diperbarui.' : 'Barang ditambahkan.')
+    S.modal = null; loadBarang()
+  } catch(e) { toast(e.message || 'Gagal menyimpan barang.','err') }
+  finally { busy(false) }
 }
 
 const deleteBarang = async (id) => {
-  if (!confirm('Hapus barang ini? Stok terkait juga akan terpengaruh.')) return
-  setLoading(true)
+  if (!confirm('Hapus barang ini?')) return
+  busy(true)
   try {
-    await db.deleteDocument(DATABASE_ID, C.BARANG, id)
-    showToast('Barang dihapus.'); loadBarang()
-  } catch (e) { showToast(e.message || 'Gagal menghapus.', 'error') }
-  finally { setLoading(false) }
+    await db.deleteDocument(DB, C.BARANG, id)
+    toast('Barang dihapus.'); loadBarang()
+  } catch(e) { toast(e.message || 'Gagal menghapus.','err') }
+  finally { busy(false) }
+}
+
+// ─── SAVE PEMBELIAN (master + detail) ────────────────────────
+const savePembelian = async () => {
+  const d = S.draft
+  if (!d) return
+  if (!d.header.no_pembelian || !d.header.tanggal_pembelian) {
+    toast('No. faktur & tanggal wajib diisi.','err'); return
+  }
+  if (!d.rows.length) {
+    toast('Tambahkan minimal 1 baris barang.','err'); return
+  }
+
+  busy(true)
+  try {
+    // hitung total header
+    const total = d.rows.reduce((s,r) => s + r.subtotal, 0)
+    const header = await db.createDocument(DB, C.PEMBELIAN, ID.unique(), {
+      ...d.header,
+      total_pembelian: total,
+      tanggal_pembelian: new Date(d.header.tanggal_pembelian).toISOString(),
+    })
+
+    // simpan tiap baris detail
+    await Promise.all(d.rows.map(row =>
+      db.createDocument(DB, C.DETAIL_PEMBELIAN, ID.unique(), {
+        pembelian_id     : header.$id,
+        barang_id        : row.barang_id,
+        jumlah_masuk     : row.jumlah,
+        harga_beli_satuan: row.harga_satuan,
+        subtotal         : row.subtotal,
+        sisa_stok_batch  : row.jumlah,
+        tanggal_masuk    : new Date(d.header.tanggal_pembelian).toISOString(),
+      })
+    ))
+
+    // update stok barang
+    await Promise.all(d.rows.map(async row => {
+      const barang = S.data.barang.find(b => b.$id === row.barang_id)
+      if (barang) {
+        await db.updateDocument(DB, C.BARANG, row.barang_id, {
+          stok_sekarang: (barang.stok_sekarang || 0) + row.jumlah,
+        })
+      }
+    }))
+
+    toast('Pembelian berhasil disimpan!')
+    S.modal = null; S.draft = null; loadPembelian()
+  } catch(e) { toast(e.message || 'Gagal menyimpan pembelian.','err') }
+  finally { busy(false) }
+}
+
+// ─── SAVE PENJUALAN (master + detail) ────────────────────────
+const savePenjualan = async () => {
+  const d = S.draft
+  if (!d) return
+  if (!d.header.no_penjualan || !d.header.tanggal_penjualan) {
+    toast('No. faktur & tanggal wajib diisi.','err'); return
+  }
+  if (!d.rows.length) {
+    toast('Tambahkan minimal 1 baris barang.','err'); return
+  }
+
+  busy(true)
+  try {
+    const totalJual = d.rows.reduce((s,r) => s + r.subtotal_jual, 0)
+    const totalHpp  = d.rows.reduce((s,r) => s + r.subtotal_hpp,  0)
+
+    const header = await db.createDocument(DB, C.PENJUALAN, ID.unique(), {
+      ...d.header,
+      total_harga_jual  : totalJual,
+      total_harga_pokok : totalHpp,
+      laba_kotor        : totalJual - totalHpp,
+      tanggal_penjualan : new Date(d.header.tanggal_penjualan).toISOString(),
+    })
+
+    await Promise.all(d.rows.map(row =>
+      db.createDocument(DB, C.DETAIL_PENJUALAN, ID.unique(), {
+        penjualan_id    : header.$id,
+        barang_id       : row.barang_id,
+        jumlah_keluar   : row.jumlah,
+        harga_jual_satuan: row.harga_jual,
+        hpp_satuan      : row.hpp_satuan,
+        subtotal_jual   : row.subtotal_jual,
+        subtotal_hpp    : row.subtotal_hpp,
+      })
+    ))
+
+    // kurangi stok
+    await Promise.all(d.rows.map(async row => {
+      const barang = S.data.barang.find(b => b.$id === row.barang_id)
+      if (barang) {
+        const newStok = Math.max(0, (barang.stok_sekarang||0) - row.jumlah)
+        await db.updateDocument(DB, C.BARANG, row.barang_id, { stok_sekarang: newStok })
+      }
+    }))
+
+    toast('Penjualan berhasil disimpan!')
+    S.modal = null; S.draft = null; loadPenjualan()
+  } catch(e) { toast(e.message || 'Gagal menyimpan penjualan.','err') }
+  finally { busy(false) }
 }
 
 // ─── UTILS ───────────────────────────────────────────────────
-const fmt = (n) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(n || 0)
-const fmtDate = (d) => d ? new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'
-const fmtNum = (n) => new Intl.NumberFormat('id-ID').format(n || 0)
-
-// ─── CSS ──────────────────────────────────────────────────────
-const injectStyles = () => {
-  if (document.getElementById('kj-styles')) return
-  const style = document.createElement('style')
-  style.id = 'kj-styles'
-  style.textContent = `
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-    :root {
-      --white: #ffffff;
-      --off: #f8f7f5;
-      --surface: #fdfcfb;
-      --border: #e8e4de;
-      --border-light: #f0ede8;
-      --text: #1a1814;
-      --text-2: #5a554e;
-      --text-3: #9a948c;
-      --accent: #2d6a4f;
-      --accent-light: #e8f4ee;
-      --accent-hover: #245c43;
-      --gold: #c9933a;
-      --gold-light: #fdf6e8;
-      --danger: #c0392b;
-      --danger-light: #fdf0ee;
-      --info: #2471a3;
-      --info-light: #eaf3fb;
-      --shadow-xs: 0 1px 2px rgba(0,0,0,0.04);
-      --shadow-sm: 0 2px 8px rgba(0,0,0,0.06);
-      --shadow-md: 0 4px 20px rgba(0,0,0,0.08);
-      --shadow-lg: 0 8px 40px rgba(0,0,0,0.12);
-      --radius: 12px;
-      --radius-sm: 8px;
-      --radius-lg: 18px;
-      --font-display: 'DM Serif Display', Georgia, serif;
-      --font-body: 'DM Sans', system-ui, sans-serif;
-      --sidebar-w: 260px;
-      --header-h: 64px;
-      --transition: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-    }
-
-    html { font-size: 16px; -webkit-text-size-adjust: 100%; }
-
-    body {
-      font-family: var(--font-body);
-      background: var(--off);
-      color: var(--text);
-      min-height: 100dvh;
-      line-height: 1.6;
-      overflow-x: hidden;
-    }
-
-    #app { min-height: 100dvh; }
-
-    /* ── AUTH LAYOUT ── */
-    .auth-wrap {
-      min-height: 100dvh;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      animation: fadeIn 0.5s ease;
-    }
-    @media (max-width: 768px) {
-      .auth-wrap { grid-template-columns: 1fr; }
-    }
-
-    .auth-panel {
-      background: var(--accent);
-      display: flex;
-      flex-direction: column;
-      justify-content: flex-end;
-      padding: 48px;
-      position: relative;
-      overflow: hidden;
-    }
-    @media (max-width: 768px) { .auth-panel { display: none; } }
-
-    .auth-panel::before {
-      content: '';
-      position: absolute; inset: 0;
-      background: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.04'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
-    }
-
-    .auth-panel-logo {
-      position: absolute; top: 48px; left: 48px;
-      font-family: var(--font-display);
-      font-size: 1.5rem;
-      color: rgba(255,255,255,0.9);
-      letter-spacing: -0.02em;
-    }
-
-    .auth-panel-content { position: relative; z-index: 1; }
-
-    .auth-panel-badge {
-      display: inline-block;
-      background: rgba(255,255,255,0.15);
-      color: rgba(255,255,255,0.9);
-      padding: 6px 14px;
-      border-radius: 100px;
-      font-size: 0.75rem;
-      font-weight: 500;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      margin-bottom: 20px;
-      backdrop-filter: blur(8px);
-    }
-
-    .auth-panel h2 {
-      font-family: var(--font-display);
-      font-size: clamp(2rem, 3.5vw, 2.8rem);
-      color: #fff;
-      line-height: 1.15;
-      margin-bottom: 16px;
-      letter-spacing: -0.02em;
-    }
-
-    .auth-panel p {
-      color: rgba(255,255,255,0.7);
-      font-size: 0.95rem;
-      font-weight: 300;
-      line-height: 1.7;
-    }
-
-    .auth-panel-stats {
-      display: flex;
-      gap: 24px;
-      margin-top: 40px;
-      padding-top: 32px;
-      border-top: 1px solid rgba(255,255,255,0.15);
-    }
-
-    .auth-stat { flex: 1; }
-    .auth-stat-num {
-      font-family: var(--font-display);
-      font-size: 1.6rem;
-      color: #fff;
-      line-height: 1;
-    }
-    .auth-stat-label {
-      font-size: 0.75rem;
-      color: rgba(255,255,255,0.6);
-      margin-top: 4px;
-    }
-
-    .auth-form-wrap {
-      background: var(--white);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 48px 40px;
-    }
-    @media (max-width: 480px) { .auth-form-wrap { padding: 32px 24px; } }
-
-    .auth-form-inner { width: 100%; max-width: 380px; }
-
-    .auth-mobile-logo {
-      display: none;
-      font-family: var(--font-display);
-      font-size: 1.5rem;
-      color: var(--accent);
-      margin-bottom: 8px;
-      letter-spacing: -0.02em;
-    }
-    @media (max-width: 768px) { .auth-mobile-logo { display: block; } }
-
-    .auth-tagline {
-      font-size: 0.8rem;
-      color: var(--text-3);
-      margin-bottom: 40px;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-    }
-
-    .auth-title {
-      font-family: var(--font-display);
-      font-size: 2rem;
-      color: var(--text);
-      letter-spacing: -0.02em;
-      margin-bottom: 6px;
-      line-height: 1.2;
-    }
-
-    .auth-subtitle {
-      font-size: 0.9rem;
-      color: var(--text-3);
-      margin-bottom: 36px;
-    }
-
-    /* ── FORM ELEMENTS ── */
-    .field { margin-bottom: 20px; }
-
-    .field label {
-      display: block;
-      font-size: 0.8rem;
-      font-weight: 500;
-      color: var(--text-2);
-      margin-bottom: 6px;
-      letter-spacing: 0.02em;
-    }
-
-    .field input, .field select, .field textarea {
-      width: 100%;
-      padding: 12px 16px;
-      border: 1.5px solid var(--border);
-      border-radius: var(--radius-sm);
-      font-family: var(--font-body);
-      font-size: 0.95rem;
-      color: var(--text);
-      background: var(--white);
-      outline: none;
-      transition: border-color var(--transition), box-shadow var(--transition);
-      appearance: none;
-    }
-
-    .field input:focus, .field select:focus, .field textarea:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px var(--accent-light);
-    }
-
-    .field input::placeholder { color: var(--text-3); }
-
-    .input-icon-wrap { position: relative; }
-    .input-icon-wrap input { padding-left: 44px; }
-    .input-icon {
-      position: absolute;
-      left: 14px;
-      top: 50%;
-      transform: translateY(-50%);
-      color: var(--text-3);
-      pointer-events: none;
-    }
-
-    /* ── BUTTONS ── */
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 12px 24px;
-      border-radius: var(--radius-sm);
-      font-family: var(--font-body);
-      font-size: 0.9rem;
-      font-weight: 500;
-      cursor: pointer;
-      border: none;
-      transition: all var(--transition);
-      text-decoration: none;
-      white-space: nowrap;
-      user-select: none;
-    }
-
-    .btn:disabled { opacity: 0.6; pointer-events: none; }
-
-    .btn-primary {
-      background: var(--accent);
-      color: #fff;
-      width: 100%;
-      padding: 14px;
-      font-size: 0.95rem;
-    }
-    .btn-primary:hover { background: var(--accent-hover); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
-    .btn-primary:active { transform: translateY(0); }
-
-    .btn-ghost {
-      background: transparent;
-      color: var(--accent);
-      border: 1.5px solid var(--border);
-    }
-    .btn-ghost:hover { border-color: var(--accent); background: var(--accent-light); }
-
-    .btn-sm { padding: 7px 14px; font-size: 0.8rem; border-radius: 6px; }
-
-    .btn-danger { background: var(--danger); color: #fff; }
-    .btn-danger:hover { background: #a93226; }
-
-    .btn-icon {
-      width: 36px; height: 36px;
-      padding: 0;
-      border-radius: 8px;
-      background: transparent;
-      border: 1.5px solid var(--border);
-      color: var(--text-2);
-      display: inline-flex; align-items: center; justify-content: center;
-      cursor: pointer;
-      transition: all var(--transition);
-    }
-    .btn-icon:hover { background: var(--off); border-color: var(--text-3); }
-
-    .link {
-      color: var(--accent);
-      font-size: 0.875rem;
-      text-decoration: none;
-      font-weight: 500;
-      cursor: pointer;
-      transition: color var(--transition);
-    }
-    .link:hover { color: var(--accent-hover); text-decoration: underline; }
-
-    /* ── APP SHELL ── */
-    .app-shell {
-      display: flex;
-      min-height: 100dvh;
-    }
-
-    /* ── SIDEBAR ── */
-    .sidebar {
-      width: var(--sidebar-w);
-      background: var(--white);
-      border-right: 1px solid var(--border-light);
-      display: flex;
-      flex-direction: column;
-      position: fixed;
-      left: 0; top: 0; bottom: 0;
-      z-index: 200;
-      transition: transform var(--transition);
-      box-shadow: var(--shadow-sm);
-    }
-
-    @media (max-width: 1024px) {
-      .sidebar {
-        transform: translateX(-100%);
-      }
-      .sidebar.open {
-        transform: translateX(0);
-        box-shadow: var(--shadow-lg);
-      }
-    }
-
-    .sidebar-logo {
-      padding: 24px 24px 20px;
-      border-bottom: 1px solid var(--border-light);
-    }
-    .sidebar-logo-name {
-      font-family: var(--font-display);
-      font-size: 1.3rem;
-      color: var(--text);
-      letter-spacing: -0.02em;
-    }
-    .sidebar-logo-sub {
-      font-size: 0.72rem;
-      color: var(--text-3);
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-    }
-
-    .sidebar-nav { flex: 1; padding: 16px 12px; overflow-y: auto; }
-
-    .nav-section-label {
-      font-size: 0.68rem;
-      font-weight: 600;
-      color: var(--text-3);
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      padding: 12px 12px 6px;
-    }
-
-    .nav-item {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 12px;
-      border-radius: var(--radius-sm);
-      color: var(--text-2);
-      font-size: 0.9rem;
-      font-weight: 400;
-      cursor: pointer;
-      transition: all var(--transition);
-      margin-bottom: 2px;
-      text-decoration: none;
-    }
-    .nav-item:hover { background: var(--off); color: var(--text); }
-    .nav-item.active {
-      background: var(--accent-light);
-      color: var(--accent);
-      font-weight: 500;
-    }
-    .nav-item svg { flex-shrink: 0; opacity: 0.8; }
-    .nav-item.active svg { opacity: 1; }
-
-    .sidebar-user {
-      padding: 16px;
-      border-top: 1px solid var(--border-light);
-    }
-
-    .sidebar-user-card {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 12px;
-      border-radius: var(--radius-sm);
-      background: var(--off);
-    }
-
-    .user-avatar {
-      width: 36px; height: 36px;
-      border-radius: 50%;
-      background: var(--accent);
-      color: #fff;
-      display: flex; align-items: center; justify-content: center;
-      font-family: var(--font-display);
-      font-size: 0.95rem;
-      flex-shrink: 0;
-    }
-
-    .user-info { flex: 1; min-width: 0; }
-    .user-name { font-size: 0.85rem; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .user-role { font-size: 0.72rem; color: var(--text-3); }
-
-    /* ── MAIN CONTENT ── */
-    .main-content {
-      flex: 1;
-      margin-left: var(--sidebar-w);
-      min-height: 100dvh;
-      display: flex;
-      flex-direction: column;
-    }
-    @media (max-width: 1024px) { .main-content { margin-left: 0; } }
-
-    /* ── TOP BAR ── */
-    .topbar {
-      height: var(--header-h);
-      background: var(--white);
-      border-bottom: 1px solid var(--border-light);
-      display: flex;
-      align-items: center;
-      padding: 0 28px;
-      gap: 16px;
-      position: sticky;
-      top: 0;
-      z-index: 100;
-      box-shadow: var(--shadow-xs);
-    }
-
-    .topbar-menu-btn {
-      display: none;
-      align-items: center; justify-content: center;
-      width: 40px; height: 40px;
-      border-radius: 8px;
-      border: 1.5px solid var(--border);
-      background: transparent;
-      cursor: pointer;
-      color: var(--text-2);
-      flex-shrink: 0;
-    }
-    @media (max-width: 1024px) { .topbar-menu-btn { display: flex; } }
-
-    .topbar-title {
-      font-family: var(--font-display);
-      font-size: 1.15rem;
-      color: var(--text);
-      letter-spacing: -0.01em;
-      flex: 1;
-    }
-
-    .topbar-actions { display: flex; align-items: center; gap: 10px; }
-
-    .topbar-logout {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 14px;
-      border-radius: var(--radius-sm);
-      border: 1.5px solid var(--border);
-      background: transparent;
-      color: var(--text-2);
-      font-size: 0.85rem;
-      font-family: var(--font-body);
-      cursor: pointer;
-      transition: all var(--transition);
-    }
-    .topbar-logout:hover { background: var(--danger-light); border-color: var(--danger); color: var(--danger); }
-
-    /* ── PAGE CONTENT ── */
-    .page { padding: 28px; flex: 1; }
-    @media (max-width: 640px) { .page { padding: 20px 16px; } }
-
-    .page-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 16px;
-      margin-bottom: 28px;
-      flex-wrap: wrap;
-    }
-
-    .page-title {
-      font-family: var(--font-display);
-      font-size: 1.7rem;
-      color: var(--text);
-      letter-spacing: -0.02em;
-      line-height: 1.2;
-    }
-    .page-subtitle { font-size: 0.875rem; color: var(--text-3); margin-top: 4px; }
-
-    /* ── CARDS ── */
-    .card {
-      background: var(--white);
-      border: 1px solid var(--border-light);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow-xs);
-    }
-
-    .card-pad { padding: 24px; }
-
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 16px;
-      margin-bottom: 28px;
-    }
-    @media (max-width: 1100px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
-    @media (max-width: 540px) { .stats-grid { grid-template-columns: 1fr; } }
-
-    .stat-card {
-      background: var(--white);
-      border: 1px solid var(--border-light);
-      border-radius: var(--radius);
-      padding: 20px 22px;
-      box-shadow: var(--shadow-xs);
-      transition: box-shadow var(--transition), transform var(--transition);
-    }
-    .stat-card:hover { box-shadow: var(--shadow-sm); transform: translateY(-1px); }
-
-    .stat-icon {
-      width: 40px; height: 40px;
-      border-radius: 10px;
-      display: flex; align-items: center; justify-content: center;
-      margin-bottom: 16px;
-    }
-
-    .stat-val {
-      font-family: var(--font-display);
-      font-size: 1.5rem;
-      color: var(--text);
-      letter-spacing: -0.02em;
-      line-height: 1;
-      margin-bottom: 4px;
-    }
-
-    .stat-label { font-size: 0.8rem; color: var(--text-3); }
-    .stat-trend { font-size: 0.75rem; color: var(--accent); margin-top: 6px; }
-
-    /* ── TABLE ── */
-    .table-wrap {
-      overflow-x: auto;
-      border-radius: var(--radius);
-      border: 1px solid var(--border-light);
-      background: var(--white);
-      box-shadow: var(--shadow-xs);
-    }
-
-    .table-toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 16px 20px;
-      border-bottom: 1px solid var(--border-light);
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-
-    .table-toolbar-title {
-      font-weight: 600;
-      font-size: 0.9rem;
-      color: var(--text);
-    }
-
-    .search-input {
-      padding: 8px 14px 8px 36px;
-      border: 1.5px solid var(--border);
-      border-radius: var(--radius-sm);
-      font-family: var(--font-body);
-      font-size: 0.875rem;
-      width: 220px;
-      outline: none;
-      background: var(--off) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239a948c' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.35-4.35'/%3E%3C/svg%3E") no-repeat 10px center;
-      color: var(--text);
-      transition: border-color var(--transition), box-shadow var(--transition);
-    }
-    .search-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-light); outline: none; }
-    @media (max-width: 480px) { .search-input { width: 100%; } }
-
-    table { width: 100%; border-collapse: collapse; min-width: 480px; }
-
-    thead tr { background: var(--off); border-bottom: 1px solid var(--border-light); }
-    th {
-      padding: 10px 16px;
-      text-align: left;
-      font-size: 0.75rem;
-      font-weight: 600;
-      color: var(--text-3);
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-
-    td { padding: 12px 16px; font-size: 0.875rem; color: var(--text); border-bottom: 1px solid var(--border-light); }
-    tr:last-child td { border-bottom: none; }
-    tr:hover td { background: var(--off); }
-
-    .td-actions { display: flex; gap: 6px; align-items: center; }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 3px 10px;
-      border-radius: 100px;
-      font-size: 0.72rem;
-      font-weight: 500;
-      letter-spacing: 0.03em;
-    }
-    .badge-green { background: var(--accent-light); color: var(--accent); }
-    .badge-gold { background: var(--gold-light); color: var(--gold); }
-    .badge-red { background: var(--danger-light); color: var(--danger); }
-    .badge-blue { background: var(--info-light); color: var(--info); }
-
-    /* ── EMPTY STATE ── */
-    .empty-state {
-      text-align: center;
-      padding: 56px 24px;
-      color: var(--text-3);
-    }
-    .empty-state svg { margin-bottom: 16px; opacity: 0.4; }
-    .empty-state p { font-size: 0.9rem; }
-
-    /* ── MODAL ── */
-    .modal-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(0,0,0,0.3);
-      backdrop-filter: blur(4px);
-      z-index: 500;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      animation: fadeIn 0.15s ease;
-    }
-
-    .modal {
-      background: var(--white);
-      border-radius: var(--radius-lg);
-      box-shadow: var(--shadow-lg);
-      width: 100%;
-      max-width: 500px;
-      max-height: 90dvh;
-      overflow-y: auto;
-      animation: slideUp 0.2s ease;
-    }
-
-    .modal-header {
-      padding: 24px 24px 0;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .modal-title { font-family: var(--font-display); font-size: 1.3rem; color: var(--text); }
-
-    .modal-close {
-      width: 32px; height: 32px;
-      border-radius: 8px;
-      border: none;
-      background: var(--off);
-      color: var(--text-2);
-      display: flex; align-items: center; justify-content: center;
-      cursor: pointer;
-      font-size: 1.2rem;
-      transition: background var(--transition);
-    }
-    .modal-close:hover { background: var(--border); }
-
-    .modal-body { padding: 20px 24px 24px; }
-
-    .modal-footer {
-      padding: 16px 24px 24px;
-      display: flex;
-      gap: 10px;
-      justify-content: flex-end;
-      border-top: 1px solid var(--border-light);
-    }
-
-    /* ── OVERLAY (sidebar backdrop) ── */
-    .sidebar-overlay {
-      display: none;
-      position: fixed; inset: 0;
-      background: rgba(0,0,0,0.3);
-      z-index: 150;
-    }
-    .sidebar-overlay.show { display: block; }
-
-    /* ── TOAST ── */
-    .toast-wrap {
-      position: fixed;
-      bottom: 24px; right: 24px;
-      z-index: 1000;
-      animation: slideInRight 0.3s ease;
-    }
-    @media (max-width: 480px) { .toast-wrap { left: 16px; right: 16px; bottom: 16px; } }
-
-    .toast {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 14px 18px;
-      border-radius: var(--radius);
-      font-size: 0.875rem;
-      box-shadow: var(--shadow-md);
-      max-width: 360px;
-    }
-    .toast-success { background: var(--accent); color: #fff; }
-    .toast-error { background: var(--danger); color: #fff; }
-
-    /* ── LOADER ── */
-    .loader-wrap {
-      display: flex; align-items: center; justify-content: center;
-      padding: 48px;
-    }
-    .spinner {
-      width: 32px; height: 32px;
-      border: 3px solid var(--border);
-      border-top-color: var(--accent);
-      border-radius: 50%;
-      animation: spin 0.7s linear infinite;
-    }
-
-    /* ── DASHBOARD GRID ── */
-    .dash-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 20px;
-    }
-    @media (max-width: 900px) { .dash-grid { grid-template-columns: 1fr; } }
-
-    .recent-table td:first-child { font-weight: 500; }
-    .text-right { text-align: right; }
-
-    /* ── DIVIDER ── */
-    .divider { border: none; border-top: 1px solid var(--border-light); margin: 20px 0; }
-
-    /* ── ANIMATIONS ── */
-    @keyframes fadeIn {
-      from { opacity: 0 }
-      to { opacity: 1 }
-    }
-    @keyframes slideUp {
-      from { opacity: 0; transform: translateY(16px) }
-      to { opacity: 1; transform: translateY(0) }
-    }
-    @keyframes slideInRight {
-      from { opacity: 0; transform: translateX(20px) }
-      to { opacity: 1; transform: translateX(0) }
-    }
-    @keyframes spin {
-      to { transform: rotate(360deg) }
-    }
-
-    /* ── RESPONSIVE HELPERS ── */
-    .hide-mobile { }
-    @media (max-width: 640px) { .hide-mobile { display: none !important; } }
-    .flex { display: flex; }
-    .gap-2 { gap: 8px; }
-    .ml-auto { margin-left: auto; }
-    .text-sm { font-size: 0.875rem; }
-    .text-xs { font-size: 0.75rem; }
-    .text-muted { color: var(--text-3); }
-    .text-accent { color: var(--accent); }
-    .font-medium { font-weight: 500; }
-    .mt-4 { margin-top: 16px; }
-    .mb-4 { margin-bottom: 16px; }
-
-    /* ── FORM GRID ── */
-    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    @media (max-width: 500px) { .form-grid { grid-template-columns: 1fr; } }
-    .form-grid .full { grid-column: 1 / -1; }
-
-    /* ── STOK INDICATOR ── */
-    .stok-bar {
-      height: 4px;
-      background: var(--border);
-      border-radius: 2px;
-      overflow: hidden;
-      margin-top: 6px;
-    }
-    .stok-fill {
-      height: 100%;
-      border-radius: 2px;
-      transition: width 0.5s ease;
-    }
-  `
-  document.head.appendChild(style)
+const fmt     = n  => new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',minimumFractionDigits:0}).format(n||0)
+const fmtNum  = n  => new Intl.NumberFormat('id-ID').format(n||0)
+const fmtDate = d  => d ? new Date(d).toLocaleDateString('id-ID',{day:'2-digit',month:'short',year:'numeric'}) : '-'
+const genNo   = pfx => `${pfx}-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`
+const barangName = id => S.data.barang.find(b=>b.$id===id)?.nama_barang || id
+
+// ─── CSS ─────────────────────────────────────────────────────
+const CSS = `
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --w:#fff;--off:#f8f7f5;--surf:#fdfcfb;--border:#e8e4de;--bl:#f0ede8;
+  --t:#1a1814;--t2:#5a554e;--t3:#9a948c;
+  --ac:#2d6a4f;--acl:#e8f4ee;--ach:#245c43;
+  --go:#c9933a;--gol:#fdf6e8;
+  --er:#c0392b;--erl:#fdf0ee;
+  --in:#2471a3;--inl:#eaf3fb;
+  --sh0:0 1px 2px rgba(0,0,0,.04);
+  --sh1:0 2px 8px rgba(0,0,0,.07);
+  --sh2:0 4px 20px rgba(0,0,0,.09);
+  --sh3:0 8px 40px rgba(0,0,0,.13);
+  --r:12px;--rs:8px;--rl:18px;
+  --fd:'DM Serif Display',Georgia,serif;
+  --fb:'DM Sans',system-ui,sans-serif;
+  --sw:260px;--hh:64px;--tr:.2s cubic-bezier(.4,0,.2,1)
+}
+html{font-size:16px;-webkit-text-size-adjust:100%}
+body{font-family:var(--fb);background:var(--off);color:var(--t);min-height:100dvh;line-height:1.6;overflow-x:hidden}
+#app{min-height:100dvh}
+
+/* AUTH */
+.aw{min-height:100dvh;display:grid;grid-template-columns:1fr 1fr;animation:fi .5s ease}
+@media(max-width:768px){.aw{grid-template-columns:1fr}}
+.ap{background:var(--ac);display:flex;flex-direction:column;justify-content:flex-end;padding:48px;position:relative;overflow:hidden}
+@media(max-width:768px){.ap{display:none}}
+.ap::before{content:'';position:absolute;inset:0;
+  background:url("data:image/svg+xml,%3Csvg width='60' height='60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23fff' fill-opacity='.04'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/svg%3E")}
+.apl{position:absolute;top:48px;left:48px;font-family:var(--fd);font-size:1.5rem;color:rgba(255,255,255,.9);letter-spacing:-.02em}
+.apc{position:relative;z-index:1}
+.apb{display:inline-block;background:rgba(255,255,255,.15);color:rgba(255,255,255,.9);padding:6px 14px;border-radius:100px;font-size:.75rem;font-weight:500;letter-spacing:.06em;text-transform:uppercase;margin-bottom:20px;backdrop-filter:blur(8px)}
+.ap h2{font-family:var(--fd);font-size:clamp(2rem,3.5vw,2.8rem);color:#fff;line-height:1.15;margin-bottom:16px;letter-spacing:-.02em}
+.ap p{color:rgba(255,255,255,.7);font-size:.95rem;font-weight:300;line-height:1.7}
+.aps{display:flex;gap:24px;margin-top:40px;padding-top:32px;border-top:1px solid rgba(255,255,255,.15)}
+.asn{font-family:var(--fd);font-size:1.6rem;color:#fff;line-height:1}
+.asl{font-size:.75rem;color:rgba(255,255,255,.6);margin-top:4px}
+.afw{background:var(--w);display:flex;align-items:center;justify-content:center;padding:48px 40px}
+@media(max-width:480px){.afw{padding:32px 24px}}
+.afi{width:100%;max-width:380px}
+.aml{display:none;font-family:var(--fd);font-size:1.5rem;color:var(--ac);margin-bottom:8px;letter-spacing:-.02em}
+@media(max-width:768px){.aml{display:block}}
+.atg{font-size:.8rem;color:var(--t3);margin-bottom:40px;letter-spacing:.04em;text-transform:uppercase}
+.ath{font-family:var(--fd);font-size:2rem;color:var(--t);letter-spacing:-.02em;margin-bottom:6px;line-height:1.2}
+.asu{font-size:.9rem;color:var(--t3);margin-bottom:36px}
+
+/* FIELDS */
+.f{margin-bottom:18px}
+.f label{display:block;font-size:.8rem;font-weight:500;color:var(--t2);margin-bottom:5px;letter-spacing:.02em}
+.f input,.f select,.f textarea{width:100%;padding:11px 15px;border:1.5px solid var(--border);border-radius:var(--rs);font-family:var(--fb);font-size:.9rem;color:var(--t);background:var(--w);outline:none;transition:border-color var(--tr),box-shadow var(--tr);appearance:none}
+.f input:focus,.f select:focus,.f textarea:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acl)}
+.f input::placeholder{color:var(--t3)}
+.iiw{position:relative}
+.iiw input{padding-left:44px}
+.ii{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--t3);pointer-events:none}
+
+/* BUTTONS */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 22px;border-radius:var(--rs);font-family:var(--fb);font-size:.9rem;font-weight:500;cursor:pointer;border:none;transition:all var(--tr);text-decoration:none;white-space:nowrap;user-select:none}
+.btn:disabled{opacity:.6;pointer-events:none}
+.btn-p{background:var(--ac);color:#fff;width:100%;padding:13px;font-size:.95rem}
+.btn-p:hover{background:var(--ach);transform:translateY(-1px);box-shadow:var(--sh1)}
+.btn-p:active{transform:translateY(0)}
+.btn-g{background:transparent;color:var(--ac);border:1.5px solid var(--border)}
+.btn-g:hover{border-color:var(--ac);background:var(--acl)}
+.btn-d{background:var(--er);color:#fff}
+.btn-d:hover{background:#a93226}
+.btn-sm{padding:7px 14px;font-size:.8rem;border-radius:6px;width:auto!important}
+.bic{width:34px;height:34px;padding:0;border-radius:7px;background:transparent;border:1.5px solid var(--border);color:var(--t2);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all var(--tr)}
+.bic:hover{background:var(--off);border-color:var(--t3)}
+.link{color:var(--ac);font-size:.875rem;text-decoration:none;font-weight:500;cursor:pointer;transition:color var(--tr)}
+.link:hover{color:var(--ach);text-decoration:underline}
+
+/* APP SHELL */
+.shell{display:flex;min-height:100dvh}
+.sbar{width:var(--sw);background:var(--w);border-right:1px solid var(--bl);display:flex;flex-direction:column;position:fixed;left:0;top:0;bottom:0;z-index:200;transition:transform var(--tr);box-shadow:var(--sh0)}
+@media(max-width:1024px){.sbar{transform:translateX(-100%)}.sbar.open{transform:translateX(0);box-shadow:var(--sh3)}}
+.slogo{padding:22px 22px 18px;border-bottom:1px solid var(--bl)}
+.sln{font-family:var(--fd);font-size:1.25rem;color:var(--t);letter-spacing:-.02em}
+.sls{font-size:.7rem;color:var(--t3);text-transform:uppercase;letter-spacing:.06em}
+.snav{flex:1;padding:14px 10px;overflow-y:auto}
+.nsl{font-size:.67rem;font-weight:600;color:var(--t3);letter-spacing:.1em;text-transform:uppercase;padding:12px 12px 5px}
+.ni{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:var(--rs);color:var(--t2);font-size:.875rem;cursor:pointer;transition:all var(--tr);margin-bottom:1px}
+.ni:hover{background:var(--off);color:var(--t)}
+.ni.on{background:var(--acl);color:var(--ac);font-weight:500}
+.ni svg{flex-shrink:0;opacity:.8}
+.ni.on svg{opacity:1}
+.suser{padding:14px;border-top:1px solid var(--bl)}
+.suc{display:flex;align-items:center;gap:11px;padding:11px;border-radius:var(--rs);background:var(--off)}
+.av{width:34px;height:34px;border-radius:50%;background:var(--ac);color:#fff;display:flex;align-items:center;justify-content:center;font-family:var(--fd);font-size:.9rem;flex-shrink:0}
+.un{font-size:.83rem;font-weight:500;color:var(--t);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ur{font-size:.7rem;color:var(--t3)}
+.mc{flex:1;margin-left:var(--sw);min-height:100dvh;display:flex;flex-direction:column}
+@media(max-width:1024px){.mc{margin-left:0}}
+.tbar{height:var(--hh);background:var(--w);border-bottom:1px solid var(--bl);display:flex;align-items:center;padding:0 24px;gap:14px;position:sticky;top:0;z-index:100;box-shadow:var(--sh0)}
+.tbm{display:none;align-items:center;justify-content:center;width:38px;height:38px;border-radius:8px;border:1.5px solid var(--border);background:transparent;cursor:pointer;color:var(--t2);flex-shrink:0}
+@media(max-width:1024px){.tbm{display:flex}}
+.tbt{font-family:var(--fd);font-size:1.1rem;color:var(--t);letter-spacing:-.01em;flex:1}
+.tlb{display:flex;align-items:center;gap:7px;padding:7px 13px;border-radius:var(--rs);border:1.5px solid var(--border);background:transparent;color:var(--t2);font-size:.83rem;font-family:var(--fb);cursor:pointer;transition:all var(--tr)}
+.tlb:hover{background:var(--erl);border-color:var(--er);color:var(--er)}
+.pg{padding:24px;flex:1}
+@media(max-width:640px){.pg{padding:18px 14px}}
+.ph{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:24px;flex-wrap:wrap}
+.ptit{font-family:var(--fd);font-size:1.6rem;color:var(--t);letter-spacing:-.02em;line-height:1.2}
+.psub{font-size:.85rem;color:var(--t3);margin-top:4px}
+.sov{display:none;position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:150}
+.sov.show{display:block}
+
+/* CARDS & STATS */
+.sgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:24px}
+@media(max-width:1100px){.sgrid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:480px){.sgrid{grid-template-columns:1fr}}
+.sc{background:var(--w);border:1px solid var(--bl);border-radius:var(--r);padding:18px 20px;box-shadow:var(--sh0);transition:box-shadow var(--tr),transform var(--tr)}
+.sc:hover{box-shadow:var(--sh1);transform:translateY(-1px)}
+.si{width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+.sv{font-family:var(--fd);font-size:1.4rem;color:var(--t);letter-spacing:-.02em;line-height:1;margin-bottom:3px}
+.slb{font-size:.78rem;color:var(--t3)}
+.str{font-size:.73rem;color:var(--ac);margin-top:5px}
+.card{background:var(--w);border:1px solid var(--bl);border-radius:var(--r);box-shadow:var(--sh0)}
+
+/* TABLE */
+.tw{overflow-x:auto;border-radius:var(--r);border:1px solid var(--bl);background:var(--w);box-shadow:var(--sh0)}
+.ttb{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--bl);gap:10px;flex-wrap:wrap}
+.ttit{font-weight:600;font-size:.875rem;color:var(--t)}
+.si-inp{padding:8px 13px 8px 34px;border:1.5px solid var(--border);border-radius:var(--rs);font-family:var(--fb);font-size:.85rem;width:200px;outline:none;
+  background:var(--off) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%239a948c' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.35-4.35'/%3E%3C/svg%3E") no-repeat 10px center;
+  color:var(--t);transition:border-color var(--tr),box-shadow var(--tr)}
+.si-inp:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acl);outline:none}
+@media(max-width:480px){.si-inp{width:100%}}
+table{width:100%;border-collapse:collapse;min-width:480px}
+thead tr{background:var(--off);border-bottom:1px solid var(--bl)}
+th{padding:9px 14px;text-align:left;font-size:.72rem;font-weight:600;color:var(--t3);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+td{padding:11px 14px;font-size:.855rem;color:var(--t);border-bottom:1px solid var(--bl)}
+tr:last-child td{border-bottom:none}
+tr:hover td{background:var(--off)}
+.tda{display:flex;gap:5px;align-items:center}
+.tr{text-align:right}
+.badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:100px;font-size:.7rem;font-weight:500;letter-spacing:.02em}
+.bg{background:var(--acl);color:var(--ac)}
+.bo{background:var(--gol);color:var(--go)}
+.br{background:var(--erl);color:var(--er)}
+.bb{background:var(--inl);color:var(--in)}
+.empty{text-align:center;padding:52px 24px;color:var(--t3)}
+.empty svg{margin-bottom:14px;opacity:.35}
+.empty p{font-size:.875rem}
+
+/* MODAL */
+.mov{position:fixed;inset:0;background:rgba(0,0,0,.32);backdrop-filter:blur(4px);z-index:500;display:flex;align-items:center;justify-content:center;padding:20px;animation:fi .15s ease}
+.mo{background:var(--w);border-radius:var(--rl);box-shadow:var(--sh3);width:100%;max-width:680px;max-height:92dvh;overflow-y:auto;animation:su .2s ease;display:flex;flex-direction:column}
+.mo.mo-lg{max-width:860px}
+.moh{padding:22px 24px 0;display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+.mot{font-family:var(--fd);font-size:1.25rem;color:var(--t)}
+.mox{width:30px;height:30px;border-radius:7px;border:none;background:var(--off);color:var(--t2);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:1.1rem;transition:background var(--tr);flex-shrink:0}
+.mox:hover{background:var(--border)}
+.mob{padding:18px 24px}
+.mof{padding:14px 24px 22px;display:flex;gap:9px;justify-content:flex-end;border-top:1px solid var(--bl);flex-shrink:0;flex-wrap:wrap}
+
+/* FORM GRID */
+.fg{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:520px){.fg{grid-template-columns:1fr}}
+.fg .full{grid-column:1/-1}
+
+/* DETAIL ROWS TABLE */
+.dt{width:100%;border-collapse:collapse;font-size:.84rem}
+.dt th{background:var(--off);padding:8px 10px;text-align:left;font-size:.7rem;font-weight:600;color:var(--t3);letter-spacing:.05em;text-transform:uppercase;border-bottom:1px solid var(--bl)}
+.dt td{padding:8px 10px;border-bottom:1px solid var(--bl);vertical-align:middle}
+.dt tr:last-child td{border-bottom:none}
+.dt input,.dt select{padding:7px 10px;border:1.5px solid var(--border);border-radius:6px;font-family:var(--fb);font-size:.83rem;color:var(--t);background:var(--w);outline:none;width:100%;transition:border-color var(--tr)}
+.dt input:focus,.dt select:focus{border-color:var(--ac);box-shadow:0 0 0 2px var(--acl)}
+.dt-wrap{border:1px solid var(--bl);border-radius:var(--rs);overflow:hidden;margin-bottom:14px}
+.dt-foot{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:var(--off);border-top:1px solid var(--bl)}
+.dt-total{font-family:var(--fd);font-size:1rem;color:var(--t);letter-spacing:-.01em}
+
+/* TOAST */
+.tst{position:fixed;bottom:22px;right:22px;z-index:1000;animation:sir .3s ease}
+@media(max-width:480px){.tst{left:14px;right:14px;bottom:14px}}
+.tst div{display:flex;align-items:center;gap:11px;padding:13px 17px;border-radius:var(--r);font-size:.875rem;box-shadow:var(--sh2);max-width:340px}
+.tok{background:var(--ac);color:#fff}
+.terr{background:var(--er);color:#fff}
+
+/* LOADER */
+.ldr{display:flex;align-items:center;justify-content:center;padding:48px}
+.spin{width:30px;height:30px;border:3px solid var(--border);border-top-color:var(--ac);border-radius:50%;animation:sp .7s linear infinite}
+.spin-sm{width:16px;height:16px;border-width:2px}
+
+/* DASH GRID */
+.dgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:900px){.dgrid{grid-template-columns:1fr}}
+
+/* STOK BAR */
+.sb{height:3px;background:var(--border);border-radius:2px;overflow:hidden;margin-top:5px}
+.sf{height:100%;border-radius:2px;transition:width .5s ease}
+
+/* DIVIDER */
+hr{border:none;border-top:1px solid var(--bl);margin:16px 0}
+
+/* DETAIL VIEW */
+.dv-row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--bl);font-size:.875rem}
+.dv-row:last-child{border-bottom:none}
+.dv-lbl{color:var(--t3)}
+.dv-val{font-weight:500;text-align:right}
+
+/* MISC */
+.fm{font-weight:500}.ts{font-size:.875rem}.tx{font-size:.75rem}.td{color:var(--t3)}.ta{color:var(--ac)}
+.gap2{gap:8px}.mla{margin-left:auto}.mt3{margin-top:12px}.mb3{margin-bottom:12px}
+.flex{display:flex;align-items:center}
+.hm{}@media(max-width:640px){.hm{display:none!important}}
+
+/* ANIMATIONS */
+@keyframes fi{from{opacity:0}to{opacity:1}}
+@keyframes su{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+@keyframes sir{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:translateX(0)}}
+@keyframes sp{to{transform:rotate(360deg)}}
+`
+
+const injectCSS = () => {
+  if (document.getElementById('kj')) return
+  const s = document.createElement('style'); s.id='kj'; s.textContent=CSS
+  document.head.appendChild(s)
 }
 
-// ─── SVG ICONS ────────────────────────────────────────────────
-const icon = {
-  home: `<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>`,
-  box: `<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>`,
-  cart: `<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>`,
-  tag: `<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>`,
-  chart: `<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`,
-  file: `<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`,
-  edit: `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
-  trash: `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`,
-  plus: `<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
-  logout: `<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
-  email: `<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>`,
-  lock: `<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
-  menu: `<svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
-  x: `<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
-  eye: `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
+// ─── ICONS ───────────────────────────────────────────────────
+const I = {
+  home    : `<svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>`,
+  box     : `<svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>`,
+  truck   : `<svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13" rx="1"/><path d="M16 8h4l3 5v3h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>`,
+  cart    : `<svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>`,
+  tag     : `<svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>`,
+  chart   : `<svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`,
+  file    : `<svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`,
+  edit    : `<svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
+  trash   : `<svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`,
+  plus    : `<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+  logout  : `<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+  email   : `<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>`,
+  lock    : `<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+  menu    : `<svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
+  eye     : `<svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  phone   : `<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.61 3.4 2 2 0 0 1 3.6 1.22h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.91 8.84a16 16 0 0 0 6.29 6.29l.95-.95a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>`,
+  map     : `<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>`,
+  x       : `<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
 }
 
-// ─── RENDER ───────────────────────────────────────────────────
+// ─── NAV STRUCTURE ────────────────────────────────────────────
+const NAV = [
+  { page:'dashboard', label:'Dashboard',       icon:'home',  sec:'Utama' },
+  { page:'barang',    label:'Data Barang',      icon:'box',   sec:'Master Data' },
+  { page:'supplier',  label:'Master Supplier',  icon:'truck', sec:'Master Data' },
+  { page:'pembelian', label:'Pembelian',         icon:'cart',  sec:'Transaksi' },
+  { page:'penjualan', label:'Penjualan',         icon:'tag',   sec:'Transaksi' },
+  { page:'stok',      label:'Kartu Stok FIFO',  icon:'chart', sec:'Laporan' },
+  { page:'laporan',   label:'Laporan Keuangan', icon:'file',  sec:'Laporan' },
+]
+
+// ─── MAIN RENDER ─────────────────────────────────────────────
 const render = () => {
   const app = document.getElementById('app')
   if (!app) return
+  injectCSS()
 
-  injectStyles()
+  let html = S.user
+    ? renderShell()
+    : (S.page === 'forgot' ? renderForgot() : renderLogin())
 
-  let html = ''
+  if (S.toast) html += `
+    <div class="tst">
+      <div class="${S.toast.type === 'ok' ? 'tok' : 'terr'}">
+        ${S.toast.type==='ok'?'✓':'✕'} ${S.toast.msg}
+      </div>
+    </div>`
 
-  if (!state.user) {
-    html = state.page === 'forgot' ? renderForgot() : renderLogin()
-  } else {
-    html = renderApp()
-  }
-
-  if (state.toast) {
-    html += `
-      <div class="toast-wrap" id="toast">
-        <div class="toast toast-${state.toast.type}">
-          ${state.toast.type === 'success' ? '✓' : '✕'} ${state.toast.msg}
-        </div>
-      </div>`
-  }
-
-  if (state.modal) html += renderModal()
+  if (S.modal) html += renderModal()
 
   app.innerHTML = html
   attachEvents()
 }
 
-// ─── LOGIN PAGE ───────────────────────────────────────────────
+// ─── AUTH PAGES ───────────────────────────────────────────────
 const renderLogin = () => `
-  <div class="auth-wrap">
-    <div class="auth-panel">
-      <div class="auth-panel-logo">Karya Jaya</div>
-      <div class="auth-panel-content">
-        <span class="auth-panel-badge">Sistem Informasi Akuntansi</span>
-        <h2>Kelola Inventory<br><em>Dengan Presisi</em></h2>
-        <p>Pencatatan stok barang secara real-time menggunakan metode FIFO. Data akurat, laporan cepat, keputusan tepat.</p>
-        <div class="auth-panel-stats">
-          <div class="auth-stat"><div class="auth-stat-num">FIFO</div><div class="auth-stat-label">Metode Pencatatan</div></div>
-          <div class="auth-stat"><div class="auth-stat-num">Real-time</div><div class="auth-stat-label">Update Stok</div></div>
-          <div class="auth-stat"><div class="auth-stat-num">PWA</div><div class="auth-stat-label">Akses di mana saja</div></div>
-        </div>
+<div class="aw">
+  <div class="ap">
+    <div class="apl">Karya Jaya</div>
+    <div class="apc">
+      <span class="apb">Sistem Informasi Akuntansi</span>
+      <h2>Kelola Inventory<br><em>Dengan Presisi</em></h2>
+      <p>Pencatatan stok barang real-time menggunakan metode FIFO. Data akurat, laporan cepat, keputusan tepat.</p>
+      <div class="aps">
+        <div><div class="asn">FIFO</div><div class="asl">Metode Pencatatan</div></div>
+        <div><div class="asn">Real-time</div><div class="asl">Update Stok</div></div>
+        <div><div class="asn">PWA</div><div class="asl">Akses di mana saja</div></div>
       </div>
     </div>
-
-    <div class="auth-form-wrap">
-      <div class="auth-form-inner">
-        <div class="auth-mobile-logo">Karya Jaya</div>
-        <div class="auth-tagline">Inventory · Peternakan Gedong Kendal</div>
-        <h1 class="auth-title">Selamat Datang</h1>
-        <p class="auth-subtitle">Masuk untuk mengelola data inventory Anda</p>
-
-        <form id="login-form">
-          <div class="field">
-            <label>Email</label>
-            <div class="input-icon-wrap">
-              <span class="input-icon">${icon.email}</span>
-              <input type="email" id="login-email" placeholder="admin@karyajaya.com" required autocomplete="email" />
-            </div>
-          </div>
-          <div class="field">
-            <label>Password</label>
-            <div class="input-icon-wrap">
-              <span class="input-icon">${icon.lock}</span>
-              <input type="password" id="login-pass" placeholder="••••••••" required autocomplete="current-password" />
-            </div>
-          </div>
-
-          <div style="text-align:right; margin-bottom:24px;">
-            <span class="link" data-nav="forgot">Lupa password?</span>
-          </div>
-
-          <button type="submit" class="btn btn-primary" ${state.loading ? 'disabled' : ''}>
-            ${state.loading ? '<span class="spinner" style="width:18px;height:18px;border-width:2px;"></span> Memproses...' : 'Masuk ke Dashboard'}
-          </button>
-        </form>
-      </div>
+  </div>
+  <div class="afw">
+    <div class="afi">
+      <div class="aml">Karya Jaya</div>
+      <div class="atg">Inventory · Peternakan Gedong Kendal</div>
+      <h1 class="ath">Selamat Datang</h1>
+      <p class="asu">Masuk untuk mengelola data inventory Anda</p>
+      <form id="lf">
+        <div class="f"><label>Email</label>
+          <div class="iiw"><span class="ii">${I.email}</span>
+            <input type="email" id="le" placeholder="admin@karyajaya.com" required autocomplete="email"/></div></div>
+        <div class="f"><label>Password</label>
+          <div class="iiw"><span class="ii">${I.lock}</span>
+            <input type="password" id="lp" placeholder="••••••••" required autocomplete="current-password"/></div></div>
+        <div style="text-align:right;margin-bottom:22px">
+          <span class="link" data-nav="forgot">Lupa password?</span></div>
+        <button type="submit" class="btn btn-p" ${S.loading?'disabled':''}>
+          ${S.loading?'<span class="spin spin-sm"></span> Memproses…':'Masuk ke Dashboard'}</button>
+      </form>
     </div>
-  </div>`
+  </div>
+</div>`
 
-// ─── FORGOT PASSWORD PAGE ─────────────────────────────────────
 const renderForgot = () => `
-  <div class="auth-wrap">
-    <div class="auth-panel">
-      <div class="auth-panel-logo">Karya Jaya</div>
-      <div class="auth-panel-content">
-        <span class="auth-panel-badge">Pemulihan Akun</span>
-        <h2>Reset<br><em>Password Anda</em></h2>
-        <p>Masukkan email yang terdaftar. Kami akan mengirimkan tautan untuk membuat password baru.</p>
-      </div>
+<div class="aw">
+  <div class="ap">
+    <div class="apl">Karya Jaya</div>
+    <div class="apc">
+      <span class="apb">Pemulihan Akun</span>
+      <h2>Reset<br><em>Password Anda</em></h2>
+      <p>Kami akan mengirimkan tautan untuk membuat password baru ke email Anda.</p>
     </div>
-
-    <div class="auth-form-wrap">
-      <div class="auth-form-inner">
-        <div class="auth-mobile-logo">Karya Jaya</div>
-        <div class="auth-tagline">Pemulihan Akun</div>
-        <h1 class="auth-title">Lupa Password?</h1>
-        <p class="auth-subtitle">Kami akan kirimkan tautan reset ke email Anda</p>
-
-        <form id="forgot-form">
-          <div class="field">
-            <label>Email Terdaftar</label>
-            <div class="input-icon-wrap">
-              <span class="input-icon">${icon.email}</span>
-              <input type="email" id="forgot-email" placeholder="email@karyajaya.com" required autocomplete="email" />
-            </div>
-          </div>
-
-          <button type="submit" class="btn btn-primary" style="margin-bottom:16px;" ${state.loading ? 'disabled' : ''}>
-            ${state.loading ? '<span class="spinner" style="width:18px;height:18px;border-width:2px;"></span> Mengirim...' : 'Kirim Link Reset'}
-          </button>
-
-          <div style="text-align:center;">
-            <span class="link" data-nav="login">← Kembali ke Login</span>
-          </div>
-        </form>
-      </div>
+  </div>
+  <div class="afw">
+    <div class="afi">
+      <div class="aml">Karya Jaya</div>
+      <div class="atg">Pemulihan Akun</div>
+      <h1 class="ath">Lupa Password?</h1>
+      <p class="asu">Masukkan email terdaftar untuk menerima link reset</p>
+      <form id="ff">
+        <div class="f"><label>Email Terdaftar</label>
+          <div class="iiw"><span class="ii">${I.email}</span>
+            <input type="email" id="fe" placeholder="email@karyajaya.com" required autocomplete="email"/></div></div>
+        <button type="submit" class="btn btn-p" style="margin-bottom:14px" ${S.loading?'disabled':''}>
+          ${S.loading?'<span class="spin spin-sm"></span> Mengirim…':'Kirim Link Reset'}</button>
+        <div style="text-align:center">
+          <span class="link" data-nav="login">← Kembali ke Login</span></div>
+      </form>
     </div>
-  </div>`
+  </div>
+</div>`
 
 // ─── APP SHELL ────────────────────────────────────────────────
-const NAV = [
-  { page: 'dashboard', label: 'Dashboard', icon: 'home', section: 'utama' },
-  { page: 'barang', label: 'Data Barang', icon: 'box', section: 'utama' },
-  { page: 'pembelian', label: 'Pembelian', icon: 'cart', section: 'transaksi' },
-  { page: 'penjualan', label: 'Penjualan', icon: 'tag', section: 'transaksi' },
-  { page: 'stok', label: 'Kartu Stok FIFO', icon: 'chart', section: 'laporan' },
-  { page: 'laporan', label: 'Laporan Keuangan', icon: 'file', section: 'laporan' },
-]
-
-const renderApp = () => {
-  const userInitial = (state.user?.name || state.user?.email || 'U')[0].toUpperCase()
-  const sections = [...new Set(NAV.map(n => n.section))]
-
+const renderShell = () => {
+  const init = (S.user?.name||S.user?.email||'U')[0].toUpperCase()
+  const secs = [...new Set(NAV.map(n=>n.sec))]
+  const pageLabel = NAV.find(n=>n.page===S.page)?.label || ''
   return `
-    <div class="app-shell">
-      <!-- Sidebar Overlay -->
-      <div class="sidebar-overlay ${state.sidebar ? 'show' : ''}" id="sidebar-overlay"></div>
-
-      <!-- Sidebar -->
-      <aside class="sidebar ${state.sidebar ? 'open' : ''}">
-        <div class="sidebar-logo">
-          <div class="sidebar-logo-name">Karya Jaya</div>
-          <div class="sidebar-logo-sub">Sistem Inventory · FIFO</div>
+<div class="shell">
+  <div class="sov ${S.sidebar?'show':''}" id="sov"></div>
+  <aside class="sbar ${S.sidebar?'open':''}">
+    <div class="slogo"><div class="sln">Karya Jaya</div><div class="sls">Sistem Inventory · FIFO</div></div>
+    <nav class="snav">
+      ${secs.map(sec=>`
+        <div class="nsl">${sec}</div>
+        ${NAV.filter(n=>n.sec===sec).map(n=>`
+          <div class="ni ${S.page===n.page?'on':''}" data-nav="${n.page}">
+            ${I[n.icon]} ${n.label}
+          </div>`).join('')}
+      `).join('')}
+    </nav>
+    <div class="suser">
+      <div class="suc">
+        <div class="av">${init}</div>
+        <div style="flex:1;min-width:0">
+          <div class="un">${S.user?.name||S.user?.email}</div>
+          <div class="ur">Administrator</div>
         </div>
-
-        <nav class="sidebar-nav">
-          ${sections.map(sec => `
-            <div class="nav-section-label">${sec}</div>
-            ${NAV.filter(n => n.section === sec).map(n => `
-              <div class="nav-item ${state.page === n.page ? 'active' : ''}" data-nav="${n.page}">
-                ${icon[n.icon]} ${n.label}
-              </div>`).join('')}
-          `).join('')}
-        </nav>
-
-        <div class="sidebar-user">
-          <div class="sidebar-user-card">
-            <div class="user-avatar">${userInitial}</div>
-            <div class="user-info">
-              <div class="user-name">${state.user?.name || state.user?.email}</div>
-              <div class="user-role">Administrator</div>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <!-- Main -->
-      <div class="main-content">
-        <header class="topbar">
-          <button class="topbar-menu-btn" id="menu-btn">${icon.menu}</button>
-          <div class="topbar-title">${NAV.find(n => n.page === state.page)?.label || 'Dashboard'}</div>
-          <div class="topbar-actions">
-            <button class="topbar-logout" id="logout-btn">${icon.logout} <span class="hide-mobile">Keluar</span></button>
-          </div>
-        </header>
-
-        <main class="page">
-          ${renderPage()}
-        </main>
       </div>
-    </div>`
+    </div>
+  </aside>
+  <div class="mc">
+    <header class="tbar">
+      <button class="tbm" id="mbtn">${I.menu}</button>
+      <div class="tbt">${pageLabel}</div>
+      <button class="tlb" id="lbtn">${I.logout} <span class="hm">Keluar</span></button>
+    </header>
+    <main class="pg">
+      ${S.loading ? '<div class="ldr"><div class="spin"></div></div>' : renderPage()}
+    </main>
+  </div>
+</div>`
 }
 
 const renderPage = () => {
-  if (state.loading) return `<div class="loader-wrap"><div class="spinner"></div></div>`
-  switch (state.page) {
-    case 'dashboard': return renderDashboard()
-    case 'barang': return renderBarang()
-    case 'pembelian': return renderPembelian()
-    case 'penjualan': return renderPenjualan()
-    case 'stok': return renderKartuStok()
-    case 'laporan': return renderLaporan()
-    default: return '<p>Halaman tidak ditemukan.</p>'
+  switch(S.page) {
+    case 'dashboard' : return renderDashboard()
+    case 'barang'    : return renderBarang()
+    case 'supplier'  : return renderSupplier()
+    case 'pembelian' : return renderPembelian()
+    case 'penjualan' : return renderPenjualan()
+    case 'stok'      : return renderKartuStok()
+    case 'laporan'   : return renderLaporan()
+    default          : return '<p>Halaman tidak ditemukan.</p>'
   }
 }
 
 // ─── DASHBOARD ────────────────────────────────────────────────
 const renderDashboard = () => {
-  const s = state.data.dashStats
-  if (!s) return `<div class="loader-wrap"><div class="spinner"></div></div>`
-
+  const d = S.data.dashStats
+  if (!d) return '<div class="ldr"><div class="spin"></div></div>'
   return `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Dashboard</h1>
-        <p class="page-subtitle">Ringkasan aktivitas Peternakan Karya Jaya</p>
-      </div>
+  <div class="ph">
+    <div><h1 class="ptit">Dashboard</h1>
+    <p class="psub">Ringkasan aktivitas Peternakan Karya Jaya</p></div>
+  </div>
+  <div class="sgrid">
+    <div class="sc"><div class="si" style="background:var(--acl)">${I.box}</div>
+      <div class="sv">${fmtNum(d.jumlahBarang)}</div><div class="slb">Jenis Barang</div></div>
+    <div class="sc"><div class="si" style="background:var(--gol)">${I.chart}</div>
+      <div class="sv" style="font-size:1.1rem">${fmt(d.nilaiStok)}</div><div class="slb">Nilai Stok</div></div>
+    <div class="sc"><div class="si" style="background:var(--inl)">${I.tag}</div>
+      <div class="sv" style="font-size:1.1rem">${fmt(d.totalPenjualan)}</div><div class="slb">Total Penjualan</div></div>
+    <div class="sc"><div class="si" style="background:#f0faf5">${I.file}</div>
+      <div class="sv" style="font-size:1.1rem">${fmt(d.totalLaba)}</div><div class="slb">Laba Kotor</div></div>
+  </div>
+  <div class="dgrid">
+    <div class="tw">
+      <div class="ttb"><div class="ttit">Pembelian Terbaru</div>
+        <span class="link ts" data-nav="pembelian">Lihat semua →</span></div>
+      ${d.recentPembelian.length ? `
+      <table><thead><tr><th>Faktur</th><th>Tanggal</th><th class="tr">Total</th></tr></thead>
+      <tbody>${d.recentPembelian.map(p=>`<tr>
+        <td class="fm">${p.no_pembelian}</td>
+        <td class="td">${fmtDate(p.tanggal_pembelian)}</td>
+        <td class="tr">${fmt(p.total_pembelian)}</td>
+      </tr>`).join('')}</tbody></table>`
+      :'<div class="empty"><p>Belum ada pembelian.</p></div>'}
     </div>
-
-    <div class="stats-grid">
-      <div class="stat-card">
-        <div class="stat-icon" style="background:var(--accent-light);">${icon.box}</div>
-        <div class="stat-val">${fmtNum(s.jumlahBarang)}</div>
-        <div class="stat-label">Total Jenis Barang</div>
-        <div class="stat-trend">Aktif di sistem</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon" style="background:var(--gold-light);">${icon.chart}</div>
-        <div class="stat-val" style="font-size:1.2rem;">${fmt(s.nilaiStok)}</div>
-        <div class="stat-label">Nilai Stok Sekarang</div>
-        <div class="stat-trend">Berdasarkan harga jual</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon" style="background:var(--info-light);">${icon.tag}</div>
-        <div class="stat-val" style="font-size:1.2rem;">${fmt(s.penjualanBulan)}</div>
-        <div class="stat-label">Total Penjualan</div>
-        <div class="stat-trend">5 transaksi terakhir</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-icon" style="background:#f0faf5;">${icon.file}</div>
-        <div class="stat-val" style="font-size:1.2rem;">${fmt(s.labaBulan)}</div>
-        <div class="stat-label">Laba Kotor</div>
-        <div class="stat-trend">Setelah HPP (FIFO)</div>
-      </div>
+    <div class="tw">
+      <div class="ttb"><div class="ttit">Penjualan Terbaru</div>
+        <span class="link ts" data-nav="penjualan">Lihat semua →</span></div>
+      ${d.recentPenjualan.length ? `
+      <table><thead><tr><th>Faktur</th><th>Tanggal</th><th class="tr">Laba</th></tr></thead>
+      <tbody>${d.recentPenjualan.map(p=>`<tr>
+        <td class="fm">${p.no_penjualan}</td>
+        <td class="td">${fmtDate(p.tanggal_penjualan)}</td>
+        <td class="tr"><span class="badge bg">${fmt(p.laba_kotor)}</span></td>
+      </tr>`).join('')}</tbody></table>`
+      :'<div class="empty"><p>Belum ada penjualan.</p></div>'}
     </div>
-
-    <div class="dash-grid">
-      <div class="table-wrap">
-        <div class="table-toolbar">
-          <div class="table-toolbar-title">Pembelian Terbaru</div>
-          <span class="link text-sm" data-nav="pembelian">Lihat semua →</span>
-        </div>
-        ${s.recentPembelian.length ? `
-        <table>
-          <thead><tr><th>No. Faktur</th><th>Tanggal</th><th class="text-right">Total</th></tr></thead>
-          <tbody>
-            ${s.recentPembelian.map(p => `
-              <tr>
-                <td class="font-medium">${p.no_pembelian}</td>
-                <td class="text-muted">${fmtDate(p.tanggal_pembelian)}</td>
-                <td class="text-right">${fmt(p.total_pembelian)}</td>
-              </tr>`).join('')}
-          </tbody>
-        </table>` : `<div class="empty-state"><p>Belum ada data pembelian.</p></div>`}
-      </div>
-
-      <div class="table-wrap">
-        <div class="table-toolbar">
-          <div class="table-toolbar-title">Penjualan Terbaru</div>
-          <span class="link text-sm" data-nav="penjualan">Lihat semua →</span>
-        </div>
-        ${s.recentPenjualan.length ? `
-        <table>
-          <thead><tr><th>No. Faktur</th><th>Tanggal</th><th class="text-right">Laba</th></tr></thead>
-          <tbody>
-            ${s.recentPenjualan.map(p => `
-              <tr>
-                <td class="font-medium">${p.no_penjualan}</td>
-                <td class="text-muted">${fmtDate(p.tanggal_penjualan)}</td>
-                <td class="text-right"><span class="badge badge-green">${fmt(p.laba_kotor)}</span></td>
-              </tr>`).join('')}
-          </tbody>
-        </table>` : `<div class="empty-state"><p>Belum ada data penjualan.</p></div>`}
-      </div>
-    </div>`
+  </div>`
 }
 
 // ─── BARANG ───────────────────────────────────────────────────
 const renderBarang = () => {
-  const filter = state.tableFilter.toLowerCase()
-  const items = state.data.barang.filter(b =>
-    b.nama_barang?.toLowerCase().includes(filter) ||
-    b.kode_barang?.toLowerCase().includes(filter) ||
-    b.kategori?.toLowerCase().includes(filter)
-  )
-
+  const q = S.search.toLowerCase()
+  const items = S.data.barang.filter(b =>
+    b.nama_barang?.toLowerCase().includes(q)||b.kode_barang?.toLowerCase().includes(q))
   return `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Data Barang</h1>
-        <p class="page-subtitle">${state.data.barang.length} item terdaftar</p>
-      </div>
-      <button class="btn btn-primary" id="btn-tambah-barang" style="width:auto;">
-        ${icon.plus} Tambah Barang
-      </button>
+  <div class="ph">
+    <div><h1 class="ptit">Data Barang</h1>
+    <p class="psub">${S.data.barang.length} item terdaftar</p></div>
+    <button class="btn btn-p btn-sm" id="btn-add-brg">${I.plus} Tambah Barang</button>
+  </div>
+  <div class="tw">
+    <div class="ttb">
+      <div class="ttit">Daftar Barang</div>
+      <input class="si-inp" id="sch" placeholder="Cari barang…" value="${S.search}"/>
     </div>
-
-    <div class="table-wrap">
-      <div class="table-toolbar">
-        <div class="table-toolbar-title">Daftar Barang</div>
-        <input class="search-input" id="tbl-search" placeholder="Cari barang..." value="${state.tableFilter}" />
-      </div>
-      ${items.length ? `
-      <table>
-        <thead>
-          <tr>
-            <th>Kode</th><th>Nama Barang</th><th>Kategori</th>
-            <th>Satuan</th><th class="text-right">Stok</th>
-            <th class="text-right">Harga Jual</th><th>Status</th><th></th>
-          </tr>
-        </thead>
-        <tbody>
-          ${items.map(b => {
-            const pct = Math.min(100, (b.stok_sekarang / (b.stok_awal || 1)) * 100)
-            const stokColor = pct > 50 ? 'var(--accent)' : pct > 20 ? 'var(--gold)' : 'var(--danger)'
-            return `
-            <tr>
-              <td><span class="badge badge-blue">${b.kode_barang}</span></td>
-              <td class="font-medium">${b.nama_barang}</td>
-              <td class="text-muted">${b.kategori || '-'}</td>
-              <td>${b.satuan}</td>
-              <td class="text-right">
-                <strong>${fmtNum(b.stok_sekarang)}</strong>
-                <div class="stok-bar"><div class="stok-fill" style="width:${pct}%;background:${stokColor};"></div></div>
-              </td>
-              <td class="text-right">${fmt(b.harga_jual)}</td>
-              <td><span class="badge ${b.aktif ? 'badge-green' : 'badge-red'}">${b.aktif ? 'Aktif' : 'Nonaktif'}</span></td>
-              <td>
-                <div class="td-actions">
-                  <button class="btn-icon btn-edit-barang" data-id="${b.$id}" title="Edit">${icon.edit}</button>
-                  <button class="btn-icon" data-id="${b.$id}" data-action="del-barang" title="Hapus" style="color:var(--danger);">${icon.trash}</button>
-                </div>
-              </td>
-            </tr>`}).join('')}
-        </tbody>
-      </table>` : `
-      <div class="empty-state">
-        ${icon.box}
-        <p>${filter ? 'Tidak ada hasil pencarian.' : 'Belum ada data barang. Klik "Tambah Barang" untuk mulai.'}</p>
-      </div>`}
-    </div>`
+    ${items.length ? `
+    <table><thead><tr>
+      <th>Kode</th><th>Nama Barang</th><th>Kategori</th><th>Satuan</th>
+      <th class="tr">Stok</th><th class="tr">Harga Jual</th><th>Status</th><th></th>
+    </tr></thead>
+    <tbody>${items.map(b=>{
+      const pct = Math.min(100,(b.stok_sekarang/(b.stok_awal||1))*100)
+      const clr = pct>50?'var(--ac)':pct>20?'var(--go)':'var(--er)'
+      return `<tr>
+        <td><span class="badge bb">${b.kode_barang}</span></td>
+        <td class="fm">${b.nama_barang}</td>
+        <td class="td">${b.kategori||'-'}</td>
+        <td>${b.satuan}</td>
+        <td class="tr"><strong>${fmtNum(b.stok_sekarang)}</strong>
+          <div class="sb"><div class="sf" style="width:${pct}%;background:${clr}"></div></div></td>
+        <td class="tr">${fmt(b.harga_jual)}</td>
+        <td><span class="badge ${b.aktif?'bg':'br'}">${b.aktif?'Aktif':'Nonaktif'}</span></td>
+        <td><div class="tda">
+          <button class="bic" data-edit-brg="${b.$id}" title="Edit">${I.edit}</button>
+          <button class="bic" data-del-brg="${b.$id}" title="Hapus" style="color:var(--er)">${I.trash}</button>
+        </div></td>
+      </tr>`}).join('')}
+    </tbody></table>`
+    :`<div class="empty">${I.box}<p>${q?'Tidak ada hasil.':'Belum ada data barang.'}</p></div>`}
+  </div>`
 }
 
-// ─── PEMBELIAN ────────────────────────────────────────────────
+// ─── SUPPLIER ────────────────────────────────────────────────
+const renderSupplier = () => {
+  const q = S.search.toLowerCase()
+  const items = S.data.supplier.filter(s=>
+    s.nama_supplier?.toLowerCase().includes(q)||
+    s.kode_supplier?.toLowerCase().includes(q)||
+    s.kota?.toLowerCase().includes(q))
+  return `
+  <div class="ph">
+    <div><h1 class="ptit">Master Supplier</h1>
+    <p class="psub">${S.data.supplier.length} supplier terdaftar</p></div>
+    <button class="btn btn-p btn-sm" id="btn-add-sup">${I.plus} Tambah Supplier</button>
+  </div>
+  <div class="tw">
+    <div class="ttb">
+      <div class="ttit">Daftar Supplier</div>
+      <input class="si-inp" id="sch" placeholder="Cari supplier…" value="${S.search}"/>
+    </div>
+    ${items.length ? `
+    <table><thead><tr>
+      <th>Kode</th><th>Nama Supplier</th><th>Kontak</th>
+      <th>Telepon</th><th>Kota</th><th>Status</th><th></th>
+    </tr></thead>
+    <tbody>${items.map(s=>`<tr>
+      <td><span class="badge bb">${s.kode_supplier}</span></td>
+      <td><div class="fm">${s.nama_supplier}</div>
+          ${s.email?`<div class="tx td">${s.email}</div>`:''}</td>
+      <td class="td">${s.nama_kontak||'-'}</td>
+      <td>${s.telepon||'-'}</td>
+      <td>${s.kota||'-'}</td>
+      <td><span class="badge ${s.aktif!==false?'bg':'br'}">${s.aktif!==false?'Aktif':'Nonaktif'}</span></td>
+      <td><div class="tda">
+        <button class="bic" data-edit-sup="${s.$id}" title="Edit">${I.edit}</button>
+        <button class="bic" data-del-sup="${s.$id}" title="Hapus" style="color:var(--er)">${I.trash}</button>
+      </div></td>
+    </tr>`).join('')}
+    </tbody></table>`
+    :`<div class="empty">${I.truck}<p>${q?'Tidak ada hasil.':'Belum ada data supplier. Klik "Tambah Supplier" untuk mulai.'}</p></div>`}
+  </div>`
+}
+
+// ─── PEMBELIAN LIST ───────────────────────────────────────────
 const renderPembelian = () => {
-  const filter = state.tableFilter.toLowerCase()
-  const items = state.data.pembelian.filter(p =>
-    p.no_pembelian?.toLowerCase().includes(filter)
-  )
-
+  const q = S.search.toLowerCase()
+  const items = S.data.pembelian.filter(p=>
+    p.no_pembelian?.toLowerCase().includes(q))
+  const supplierName = id => S.data.supplier.find(s=>s.$id===id)?.nama_supplier || '-'
   return `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Transaksi Pembelian</h1>
-        <p class="page-subtitle">${state.data.pembelian.length} transaksi tercatat</p>
-      </div>
-      <button class="btn btn-primary" id="btn-tambah-pembelian" style="width:auto;">
-        ${icon.plus} Catat Pembelian
-      </button>
+  <div class="ph">
+    <div><h1 class="ptit">Transaksi Pembelian</h1>
+    <p class="psub">${S.data.pembelian.length} transaksi</p></div>
+    <button class="btn btn-p btn-sm" id="btn-add-beli">${I.plus} Catat Pembelian</button>
+  </div>
+  <div class="tw">
+    <div class="ttb">
+      <div class="ttit">Riwayat Pembelian</div>
+      <input class="si-inp" id="sch" placeholder="Cari no. faktur…" value="${S.search}"/>
     </div>
-
-    <div class="table-wrap">
-      <div class="table-toolbar">
-        <div class="table-toolbar-title">Riwayat Pembelian</div>
-        <input class="search-input" id="tbl-search" placeholder="Cari no. faktur..." value="${state.tableFilter}" />
-      </div>
-      ${items.length ? `
-      <table>
-        <thead><tr><th>No. Faktur</th><th>Tanggal</th><th>Supplier</th><th class="text-right">Total</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-          ${items.map(p => `
-            <tr>
-              <td class="font-medium">${p.no_pembelian}</td>
-              <td>${fmtDate(p.tanggal_pembelian)}</td>
-              <td class="text-muted">${p.supplier_id || '-'}</td>
-              <td class="text-right"><strong>${fmt(p.total_pembelian)}</strong></td>
-              <td><span class="badge ${p.status === 'lunas' ? 'badge-green' : 'badge-gold'}">${p.status || 'lunas'}</span></td>
-              <td><div class="td-actions"><button class="btn-icon" title="Detail" data-action="view-pembelian" data-id="${p.$id}">${icon.eye}</button></div></td>
-            </tr>`).join('')}
-        </tbody>
-      </table>` : `
-      <div class="empty-state">${icon.cart}<p>Belum ada transaksi pembelian.</p></div>`}
-    </div>`
+    ${items.length ? `
+    <table><thead><tr>
+      <th>No. Faktur</th><th>Tanggal</th><th>Supplier</th>
+      <th class="tr">Total</th><th>Status</th><th></th>
+    </tr></thead>
+    <tbody>${items.map(p=>`<tr>
+      <td class="fm">${p.no_pembelian}</td>
+      <td>${fmtDate(p.tanggal_pembelian)}</td>
+      <td class="td">${supplierName(p.supplier_id)}</td>
+      <td class="tr"><strong>${fmt(p.total_pembelian)}</strong></td>
+      <td><span class="badge ${p.status==='lunas'?'bg':'bo'}">${p.status||'lunas'}</span></td>
+      <td><div class="tda">
+        <button class="bic" data-view-beli="${p.$id}" title="Lihat Detail">${I.eye}</button>
+      </div></td>
+    </tr>`).join('')}
+    </tbody></table>`
+    :`<div class="empty">${I.cart}<p>Belum ada transaksi pembelian.</p></div>`}
+  </div>`
 }
 
-// ─── PENJUALAN ────────────────────────────────────────────────
+// ─── PENJUALAN LIST ───────────────────────────────────────────
 const renderPenjualan = () => {
-  const filter = state.tableFilter.toLowerCase()
-  const items = state.data.penjualan.filter(p =>
-    p.no_penjualan?.toLowerCase().includes(filter)
-  )
-
+  const q = S.search.toLowerCase()
+  const items = S.data.penjualan.filter(p=>
+    p.no_penjualan?.toLowerCase().includes(q))
   return `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Transaksi Penjualan</h1>
-        <p class="page-subtitle">${state.data.penjualan.length} transaksi tercatat</p>
-      </div>
-      <button class="btn btn-primary" id="btn-tambah-penjualan" style="width:auto;">
-        ${icon.plus} Catat Penjualan
-      </button>
+  <div class="ph">
+    <div><h1 class="ptit">Transaksi Penjualan</h1>
+    <p class="psub">${S.data.penjualan.length} transaksi</p></div>
+    <button class="btn btn-p btn-sm" id="btn-add-jual">${I.plus} Catat Penjualan</button>
+  </div>
+  <div class="tw">
+    <div class="ttb">
+      <div class="ttit">Riwayat Penjualan</div>
+      <input class="si-inp" id="sch" placeholder="Cari no. faktur…" value="${S.search}"/>
     </div>
-
-    <div class="table-wrap">
-      <div class="table-toolbar">
-        <div class="table-toolbar-title">Riwayat Penjualan</div>
-        <input class="search-input" id="tbl-search" placeholder="Cari no. faktur..." value="${state.tableFilter}" />
-      </div>
-      ${items.length ? `
-      <table>
-        <thead><tr><th>No. Faktur</th><th>Tanggal</th><th class="text-right">Total Jual</th><th class="text-right">HPP</th><th class="text-right">Laba Kotor</th><th></th></tr></thead>
-        <tbody>
-          ${items.map(p => `
-            <tr>
-              <td class="font-medium">${p.no_penjualan}</td>
-              <td>${fmtDate(p.tanggal_penjualan)}</td>
-              <td class="text-right">${fmt(p.total_harga_jual)}</td>
-              <td class="text-right text-muted">${fmt(p.total_harga_pokok)}</td>
-              <td class="text-right"><span class="badge badge-green">${fmt(p.laba_kotor)}</span></td>
-              <td><div class="td-actions"><button class="btn-icon" title="Detail" data-action="view-penjualan" data-id="${p.$id}">${icon.eye}</button></div></td>
-            </tr>`).join('')}
-        </tbody>
-      </table>` : `
-      <div class="empty-state">${icon.tag}<p>Belum ada transaksi penjualan.</p></div>`}
-    </div>`
+    ${items.length ? `
+    <table><thead><tr>
+      <th>No. Faktur</th><th>Tanggal</th>
+      <th class="tr">Total Jual</th><th class="tr">HPP</th>
+      <th class="tr">Laba Kotor</th><th></th>
+    </tr></thead>
+    <tbody>${items.map(p=>`<tr>
+      <td class="fm">${p.no_penjualan}</td>
+      <td>${fmtDate(p.tanggal_penjualan)}</td>
+      <td class="tr">${fmt(p.total_harga_jual)}</td>
+      <td class="tr td">${fmt(p.total_harga_pokok)}</td>
+      <td class="tr"><span class="badge bg">${fmt(p.laba_kotor)}</span></td>
+      <td><div class="tda">
+        <button class="bic" data-view-jual="${p.$id}" title="Lihat Detail">${I.eye}</button>
+      </div></td>
+    </tr>`).join('')}
+    </tbody></table>`
+    :`<div class="empty">${I.tag}<p>Belum ada transaksi penjualan.</p></div>`}
+  </div>`
 }
 
 // ─── KARTU STOK ───────────────────────────────────────────────
 const renderKartuStok = () => {
-  const filter = state.tableFilter.toLowerCase()
-  const items = state.data.kartuStok.filter(k =>
-    k.barang_id?.toLowerCase().includes(filter) ||
-    k.referensi_no?.toLowerCase().includes(filter)
-  )
-
+  const q = S.search.toLowerCase()
+  const items = S.data.kartuStok.filter(k=>
+    barangName(k.barang_id).toLowerCase().includes(q)||
+    k.referensi_no?.toLowerCase().includes(q))
   return `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Kartu Stok FIFO</h1>
-        <p class="page-subtitle">Catatan mutasi persediaan secara perpetual</p>
-      </div>
+  <div class="ph">
+    <div><h1 class="ptit">Kartu Stok FIFO</h1>
+    <p class="psub">Catatan mutasi persediaan perpetual</p></div>
+  </div>
+  <div class="tw">
+    <div class="ttb">
+      <div class="ttit">Mutasi Barang</div>
+      <input class="si-inp" id="sch" placeholder="Cari barang / faktur…" value="${S.search}"/>
     </div>
-
-    <div class="table-wrap">
-      <div class="table-toolbar">
-        <div class="table-toolbar-title">Mutasi Barang</div>
-        <input class="search-input" id="tbl-search" placeholder="Cari barang / faktur..." value="${state.tableFilter}" />
-      </div>
-      ${items.length ? `
-      <table>
-        <thead>
-          <tr>
-            <th>Tanggal</th><th>Barang</th><th>Jenis</th><th>Referensi</th>
-            <th class="text-right">Masuk (Qty)</th><th class="text-right">Keluar (Qty)</th>
-            <th class="text-right">Saldo Qty</th><th class="text-right">Nilai Saldo</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${items.map(k => `
-            <tr>
-              <td>${fmtDate(k.tanggal)}</td>
-              <td class="font-medium">${state.data.barang.find(b => b.$id === k.barang_id)?.nama_barang || k.barang_id}</td>
-              <td><span class="badge ${k.jenis === 'masuk' ? 'badge-green' : 'badge-gold'}">${k.jenis === 'masuk' ? '↓ Masuk' : '↑ Keluar'}</span></td>
-              <td class="text-muted">${k.referensi_no || '-'}</td>
-              <td class="text-right">${k.masuk_qty ? fmtNum(k.masuk_qty) : '-'}</td>
-              <td class="text-right">${k.keluar_qty ? fmtNum(k.keluar_qty) : '-'}</td>
-              <td class="text-right"><strong>${fmtNum(k.saldo_qty)}</strong></td>
-              <td class="text-right">${fmt(k.saldo_nilai)}</td>
-            </tr>`).join('')}
-        </tbody>
-      </table>` : `
-      <div class="empty-state">${icon.chart}<p>Belum ada data mutasi stok.</p></div>`}
-    </div>`
+    ${items.length ? `
+    <table><thead><tr>
+      <th>Tanggal</th><th>Barang</th><th>Jenis</th><th>Referensi</th>
+      <th class="tr">Masuk</th><th class="tr">Keluar</th>
+      <th class="tr">Saldo Qty</th><th class="tr">Nilai Saldo</th>
+    </tr></thead>
+    <tbody>${items.map(k=>`<tr>
+      <td>${fmtDate(k.tanggal)}</td>
+      <td class="fm">${barangName(k.barang_id)}</td>
+      <td><span class="badge ${k.jenis==='masuk'?'bg':'bo'}">${k.jenis==='masuk'?'↓ Masuk':'↑ Keluar'}</span></td>
+      <td class="td">${k.referensi_no||'-'}</td>
+      <td class="tr">${k.masuk_qty?fmtNum(k.masuk_qty):'-'}</td>
+      <td class="tr">${k.keluar_qty?fmtNum(k.keluar_qty):'-'}</td>
+      <td class="tr"><strong>${fmtNum(k.saldo_qty)}</strong></td>
+      <td class="tr">${fmt(k.saldo_nilai)}</td>
+    </tr>`).join('')}
+    </tbody></table>`
+    :`<div class="empty">${I.chart}<p>Belum ada mutasi stok.</p></div>`}
+  </div>`
 }
 
 // ─── LAPORAN ──────────────────────────────────────────────────
 const renderLaporan = () => {
-  const items = state.data.laporan || []
+  const items = S.data.laporan||[]
   return `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Laporan Keuangan</h1>
-        <p class="page-subtitle">Rekap laba rugi dan nilai persediaan akhir</p>
-      </div>
-    </div>
-
-    <div class="table-wrap">
-      <div class="table-toolbar">
-        <div class="table-toolbar-title">Rekap Laporan</div>
-      </div>
-      ${items.length ? `
-      <table>
-        <thead>
-          <tr>
-            <th>Periode</th><th>Jenis</th>
-            <th class="text-right">Total Penjualan</th><th class="text-right">HPP</th>
-            <th class="text-right">Laba Kotor</th><th class="text-right">Laba Bersih</th>
-            <th class="text-right">Nilai Persediaan</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${items.map(l => `
-            <tr>
-              <td class="font-medium">${l.periode}</td>
-              <td><span class="badge badge-blue">${l.jenis_laporan}</span></td>
-              <td class="text-right">${fmt(l.total_penjualan)}</td>
-              <td class="text-right text-muted">${fmt(l.hpp)}</td>
-              <td class="text-right">${fmt(l.laba_kotor)}</td>
-              <td class="text-right"><strong class="text-accent">${fmt(l.laba_bersih)}</strong></td>
-              <td class="text-right">${fmt(l.nilai_persediaan_akhir)}</td>
-            </tr>`).join('')}
-        </tbody>
-      </table>` : `
-      <div class="empty-state">${icon.file}<p>Belum ada data laporan keuangan.</p></div>`}
-    </div>`
+  <div class="ph">
+    <div><h1 class="ptit">Laporan Keuangan</h1>
+    <p class="psub">Rekap laba rugi dan nilai persediaan akhir</p></div>
+  </div>
+  <div class="tw">
+    <div class="ttb"><div class="ttit">Rekap per Periode</div></div>
+    ${items.length ? `
+    <table><thead><tr>
+      <th>Periode</th><th>Jenis</th>
+      <th class="tr">Penjualan</th><th class="tr">HPP</th>
+      <th class="tr">Laba Kotor</th><th class="tr">Laba Bersih</th>
+      <th class="tr">Nilai Persediaan</th>
+    </tr></thead>
+    <tbody>${items.map(l=>`<tr>
+      <td class="fm">${l.periode}</td>
+      <td><span class="badge bb">${l.jenis_laporan}</span></td>
+      <td class="tr">${fmt(l.total_penjualan)}</td>
+      <td class="tr td">${fmt(l.hpp)}</td>
+      <td class="tr">${fmt(l.laba_kotor)}</td>
+      <td class="tr"><strong class="ta">${fmt(l.laba_bersih)}</strong></td>
+      <td class="tr">${fmt(l.nilai_persediaan_akhir)}</td>
+    </tr>`).join('')}
+    </tbody></table>`
+    :`<div class="empty">${I.file}<p>Belum ada laporan keuangan.</p></div>`}
+  </div>`
 }
 
-// ─── MODAL ────────────────────────────────────────────────────
+// ─── MODALS ───────────────────────────────────────────────────
 const renderModal = () => {
-  const m = state.modal
+  const m = S.modal
   if (!m) return ''
 
-  let content = ''
+  const wrap = (cls,inner) =>
+    `<div class="mov" id="mov"><div class="mo ${cls||''}">${inner}</div></div>`
 
+  const head = (title) => `
+    <div class="moh">
+      <div class="mot">${title}</div>
+      <button class="mox" id="mcls">×</button>
+    </div>`
+
+  const foot = (saveId, saveLabel, cancelLabel='Batal') => `
+    <div class="mof">
+      <button class="btn btn-g btn-sm" id="mcan">${cancelLabel}</button>
+      <button class="btn btn-p btn-sm" id="${saveId}">${saveLabel}</button>
+    </div>`
+
+  // ── BARANG FORM ──
   if (m.type === 'barang') {
-    const b = m.data || {}
-    content = `
-      <div class="modal-header">
-        <div class="modal-title">${b.$id ? 'Edit Barang' : 'Tambah Barang'}</div>
-        <button class="modal-close" id="modal-close">×</button>
+    const b = m.data||{}
+    return wrap('', `
+      ${head(b.$id ? 'Edit Barang' : 'Tambah Barang')}
+      <div class="mob">
+        <div class="fg">
+          <div class="f"><label>Kode Barang *</label>
+            <input id="f-kb" value="${b.kode_barang||''}" placeholder="BRG-001"/></div>
+          <div class="f"><label>Nama Barang *</label>
+            <input id="f-nb" value="${b.nama_barang||''}" placeholder="Jagung"/></div>
+          <div class="f"><label>Satuan *</label>
+            <input id="f-sat" value="${b.satuan||''}" placeholder="Kg"/></div>
+          <div class="f"><label>Kategori</label>
+            <select id="f-kat">
+              <option value="">Pilih…</option>
+              ${['Pakan','Obat','Suplemen','Peralatan','Lainnya'].map(k=>
+                `<option ${b.kategori===k?'selected':''} value="${k}">${k}</option>`).join('')}
+            </select></div>
+          <div class="f"><label>Stok Awal</label>
+            <input type="number" id="f-sa" value="${b.stok_awal||0}" min="0" step=".01"/></div>
+          <div class="f"><label>Stok Sekarang</label>
+            <input type="number" id="f-ss" value="${b.stok_sekarang||0}" min="0" step=".01"/></div>
+          <div class="f full"><label>Harga Jual (Rp)</label>
+            <input type="number" id="f-hj" value="${b.harga_jual||0}" min="0" step="100"/></div>
+          <div class="f full"><label>Keterangan</label>
+            <input id="f-ket" value="${b.keterangan||''}" placeholder="Opsional"/></div>
+        </div>
       </div>
-      <div class="modal-body">
-        <div class="form-grid">
-          <div class="field">
-            <label>Kode Barang *</label>
-            <input type="text" id="f-kode" value="${b.kode_barang || ''}" placeholder="ex: BRG-001" required />
-          </div>
-          <div class="field">
-            <label>Nama Barang *</label>
-            <input type="text" id="f-nama" value="${b.nama_barang || ''}" placeholder="ex: Jagung" required />
-          </div>
-          <div class="field">
-            <label>Satuan *</label>
-            <input type="text" id="f-satuan" value="${b.satuan || ''}" placeholder="ex: Kg" required />
-          </div>
-          <div class="field">
-            <label>Kategori</label>
-            <select id="f-kategori">
-              <option value="">Pilih kategori</option>
-              ${['Pakan', 'Obat', 'Suplemen', 'Peralatan', 'Lainnya'].map(k => `<option ${b.kategori === k ? 'selected' : ''} value="${k}">${k}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label>Stok Awal</label>
-            <input type="number" id="f-stok-awal" value="${b.stok_awal || 0}" min="0" step="0.01" />
-          </div>
-          <div class="field">
-            <label>Stok Sekarang</label>
-            <input type="number" id="f-stok" value="${b.stok_sekarang || 0}" min="0" step="0.01" />
-          </div>
-          <div class="field full">
-            <label>Harga Jual (Rp)</label>
-            <input type="number" id="f-harga" value="${b.harga_jual || 0}" min="0" step="100" />
-          </div>
-          <div class="field full">
-            <label>Keterangan</label>
-            <input type="text" id="f-ket" value="${b.keterangan || ''}" placeholder="Opsional" />
+      ${foot('msb-brg', b.$id?'Simpan Perubahan':'Tambah Barang')}`)
+  }
+
+  // ── SUPPLIER FORM ──
+  if (m.type === 'supplier') {
+    const s = m.data||{}
+    return wrap('', `
+      ${head(s.$id ? 'Edit Supplier' : 'Tambah Supplier')}
+      <div class="mob">
+        <div class="fg">
+          <div class="f"><label>Kode Supplier *</label>
+            <input id="f-ks" value="${s.kode_supplier||''}" placeholder="SUP-001"/></div>
+          <div class="f"><label>Nama Supplier *</label>
+            <input id="f-ns" value="${s.nama_supplier||''}" placeholder="PT. Pakan Mandiri"/></div>
+          <div class="f"><label>Nama Kontak</label>
+            <input id="f-nk" value="${s.nama_kontak||''}" placeholder="Budi Santoso"/></div>
+          <div class="f"><label>Telepon</label>
+            <input id="f-tel" value="${s.telepon||''}" placeholder="08123456789"/></div>
+          <div class="f"><label>Email</label>
+            <input type="email" id="f-em" value="${s.email||''}" placeholder="supplier@email.com"/></div>
+          <div class="f"><label>Kota</label>
+            <input id="f-kot" value="${s.kota||''}" placeholder="Semarang"/></div>
+          <div class="f full"><label>Alamat Lengkap</label>
+            <input id="f-alm" value="${s.alamat||''}" placeholder="Jl. Raya No. 1…"/></div>
+          <div class="f full"><label>Keterangan</label>
+            <input id="f-kets" value="${s.keterangan||''}" placeholder="Opsional"/></div>
+        </div>
+      </div>
+      ${foot('msb-sup', s.$id?'Simpan Perubahan':'Tambah Supplier')}`)
+  }
+
+  // ── PEMBELIAN MASTER-DETAIL FORM ──
+  if (m.type === 'pembelian-form') {
+    const d  = S.draft || { header:{}, rows:[] }
+    const h  = d.header
+    const total = d.rows.reduce((s,r)=>s+r.subtotal,0)
+    const supOpts = S.data.supplier.map(s=>
+      `<option value="${s.$id}" ${h.supplier_id===s.$id?'selected':''}>${s.nama_supplier}</option>`).join('')
+    const brgOpts = S.data.barang.map(b=>
+      `<option value="${b.$id}" data-harga="${b.harga_jual||0}">${b.nama_barang} (Stok: ${fmtNum(b.stok_sekarang)} ${b.satuan})</option>`).join('')
+    return wrap('mo-lg', `
+      ${head('Form Pembelian Baru')}
+      <div class="mob">
+        <!-- HEADER -->
+        <div class="fg mb3">
+          <div class="f"><label>No. Faktur *</label>
+            <input id="h-nob" value="${h.no_pembelian||genNo('PB')}" placeholder="PB-2025-001"/></div>
+          <div class="f"><label>Tanggal *</label>
+            <input type="date" id="h-tgl" value="${h.tanggal_pembelian||new Date().toISOString().split('T')[0]}"/></div>
+          <div class="f"><label>Supplier</label>
+            <select id="h-sup"><option value="">-- Pilih Supplier --</option>${supOpts}</select></div>
+          <div class="f"><label>Status Bayar</label>
+            <select id="h-sts">
+              <option value="lunas" ${h.status==='lunas'?'selected':''}>Lunas</option>
+              <option value="hutang" ${h.status==='hutang'?'selected':''}>Hutang</option>
+            </select></div>
+          <div class="f full"><label>Keterangan</label>
+            <input id="h-ket" value="${h.keterangan||''}" placeholder="Opsional"/></div>
+        </div>
+        <hr/>
+        <!-- DETAIL ROWS -->
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <div style="font-weight:600;font-size:.9rem">Daftar Barang</div>
+          <button class="btn btn-g btn-sm" id="btn-add-row-beli">${I.plus} Tambah Baris</button>
+        </div>
+        <div class="dt-wrap">
+          <table class="dt">
+            <thead><tr>
+              <th style="min-width:220px">Barang</th>
+              <th style="min-width:100px">Jumlah</th>
+              <th style="min-width:130px">Harga Satuan (Rp)</th>
+              <th style="min-width:130px;text-align:right">Subtotal</th>
+              <th style="width:40px"></th>
+            </tr></thead>
+            <tbody id="rows-beli">
+              ${d.rows.length ? d.rows.map((r,i) => rowBeliHTML(r,i,brgOpts)).join('')
+                : `<tr id="empty-row-beli"><td colspan="5" style="text-align:center;color:var(--t3);padding:20px">
+                    Klik "Tambah Baris" untuk menambahkan barang</td></tr>`}
+            </tbody>
+          </table>
+          <div class="dt-foot">
+            <span class="td ts">${d.rows.length} baris</span>
+            <div class="dt-total">Total: <strong>${fmt(total)}</strong></div>
           </div>
         </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-ghost" id="modal-cancel">Batal</button>
-        <button class="btn btn-primary" id="modal-save-barang" data-id="${b.$id || ''}" style="width:auto;">
-          ${b.$id ? 'Simpan Perubahan' : 'Tambahkan Barang'}
-        </button>
-      </div>`
+      ${foot('msb-beli','Simpan Pembelian')}`)
   }
 
-  if (m.type === 'pembelian') {
-    content = `
-      <div class="modal-header">
-        <div class="modal-title">Catat Pembelian Baru</div>
-        <button class="modal-close" id="modal-close">×</button>
-      </div>
-      <div class="modal-body">
-        <div class="form-grid">
-          <div class="field">
-            <label>No. Faktur *</label>
-            <input type="text" id="f-no-beli" placeholder="ex: PB-2025-001" required />
-          </div>
-          <div class="field">
-            <label>Tanggal *</label>
-            <input type="date" id="f-tgl-beli" value="${new Date().toISOString().split('T')[0]}" required />
-          </div>
-          <div class="field full">
-            <label>Supplier ID</label>
-            <select id="f-supplier">
-              <option value="">-- Pilih Supplier --</option>
-              ${state.data.supplier.map(s => `<option value="${s.$id}">${s.nama_supplier}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label>Total Pembelian (Rp) *</label>
-            <input type="number" id="f-total-beli" placeholder="0" min="0" step="100" required />
-          </div>
-          <div class="field">
-            <label>Status</label>
-            <select id="f-status-beli">
-              <option value="lunas">Lunas</option>
-              <option value="hutang">Hutang</option>
-            </select>
-          </div>
-          <div class="field full">
-            <label>Keterangan</label>
-            <input type="text" id="f-ket-beli" placeholder="Opsional" />
+  // ── PENJUALAN MASTER-DETAIL FORM ──
+  if (m.type === 'penjualan-form') {
+    const d  = S.draft || { header:{}, rows:[] }
+    const h  = d.header
+    const totalJual = d.rows.reduce((s,r)=>s+r.subtotal_jual,0)
+    const totalHpp  = d.rows.reduce((s,r)=>s+r.subtotal_hpp,0)
+    const plOpts = S.data.pelanggan.map(p=>
+      `<option value="${p.$id}" ${h.pelanggan_id===p.$id?'selected':''}>${p.nama_pelanggan}</option>`).join('')
+    const brgOpts = S.data.barang.map(b=>
+      `<option value="${b.$id}" data-jual="${b.harga_jual||0}" data-stok="${b.stok_sekarang||0}">${b.nama_barang} (Stok: ${fmtNum(b.stok_sekarang)} ${b.satuan})</option>`).join('')
+    return wrap('mo-lg', `
+      ${head('Form Penjualan Baru')}
+      <div class="mob">
+        <!-- HEADER -->
+        <div class="fg mb3">
+          <div class="f"><label>No. Faktur *</label>
+            <input id="h-noj" value="${h.no_penjualan||genNo('PJ')}" placeholder="PJ-2025-001"/></div>
+          <div class="f"><label>Tanggal *</label>
+            <input type="date" id="h-tglj" value="${h.tanggal_penjualan||new Date().toISOString().split('T')[0]}"/></div>
+          <div class="f full"><label>Pelanggan (Opsional)</label>
+            <select id="h-pel"><option value="">-- Umum / Tanpa Pelanggan --</option>${plOpts}</select></div>
+          <div class="f full"><label>Keterangan</label>
+            <input id="h-ketj" value="${h.keterangan||''}" placeholder="Opsional"/></div>
+        </div>
+        <hr/>
+        <!-- DETAIL ROWS -->
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <div style="font-weight:600;font-size:.9rem">Daftar Barang Terjual</div>
+          <button class="btn btn-g btn-sm" id="btn-add-row-jual">${I.plus} Tambah Baris</button>
+        </div>
+        <div class="dt-wrap">
+          <table class="dt">
+            <thead><tr>
+              <th style="min-width:200px">Barang</th>
+              <th style="min-width:80px">Jumlah</th>
+              <th style="min-width:120px">Harga Jual (Rp)</th>
+              <th style="min-width:120px">HPP/unit (Rp)</th>
+              <th style="min-width:120px;text-align:right">Subtotal Jual</th>
+              <th style="width:40px"></th>
+            </tr></thead>
+            <tbody id="rows-jual">
+              ${d.rows.length ? d.rows.map((r,i)=>rowJualHTML(r,i,brgOpts)).join('')
+                : `<tr id="empty-row-jual"><td colspan="6" style="text-align:center;color:var(--t3);padding:20px">
+                    Klik "Tambah Baris" untuk menambahkan barang</td></tr>`}
+            </tbody>
+          </table>
+          <div class="dt-foot">
+            <span class="td ts">${d.rows.length} baris</span>
+            <div>
+              <div style="font-size:.8rem;color:var(--t3);text-align:right">HPP Total: ${fmt(totalHpp)}</div>
+              <div class="dt-total">Total Jual: <strong>${fmt(totalJual)}</strong></div>
+            </div>
           </div>
         </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-ghost" id="modal-cancel">Batal</button>
-        <button class="btn btn-primary" id="modal-save-pembelian" style="width:auto;">Simpan Pembelian</button>
-      </div>`
+      ${foot('msb-jual','Simpan Penjualan')}`)
   }
 
-  if (m.type === 'penjualan') {
-    content = `
-      <div class="modal-header">
-        <div class="modal-title">Catat Penjualan Baru</div>
-        <button class="modal-close" id="modal-close">×</button>
+  // ── DETAIL VIEW: PEMBELIAN ──
+  if (m.type === 'view-beli') {
+    const { header, rows } = m.data
+    const supName = S.data.supplier.find(s=>s.$id===header.supplier_id)?.nama_supplier || '-'
+    return wrap('', `
+      ${head('Detail Pembelian')}
+      <div class="mob">
+        <div class="dv-row"><span class="dv-lbl">No. Faktur</span><span class="dv-val fm">${header.no_pembelian}</span></div>
+        <div class="dv-row"><span class="dv-lbl">Tanggal</span><span class="dv-val">${fmtDate(header.tanggal_pembelian)}</span></div>
+        <div class="dv-row"><span class="dv-lbl">Supplier</span><span class="dv-val">${supName}</span></div>
+        <div class="dv-row"><span class="dv-lbl">Status</span>
+          <span class="dv-val"><span class="badge ${header.status==='lunas'?'bg':'bo'}">${header.status||'lunas'}</span></span></div>
+        ${header.keterangan?`<div class="dv-row"><span class="dv-lbl">Keterangan</span><span class="dv-val">${header.keterangan}</span></div>`:''}
+        <hr/>
+        <div style="font-weight:600;font-size:.87rem;margin-bottom:10px">Rincian Barang</div>
+        ${rows.length ? `
+        <div class="dt-wrap">
+          <table class="dt"><thead><tr>
+            <th>Barang</th><th class="tr">Jumlah</th><th class="tr">Harga/unit</th><th class="tr">Subtotal</th>
+          </tr></thead>
+          <tbody>${rows.map(r=>`<tr>
+            <td>${barangName(r.barang_id)}</td>
+            <td class="tr">${fmtNum(r.jumlah_masuk)}</td>
+            <td class="tr">${fmt(r.harga_beli_satuan)}</td>
+            <td class="tr"><strong>${fmt(r.subtotal)}</strong></td>
+          </tr>`).join('')}</tbody></table>
+          <div class="dt-foot">
+            <span class="td ts">${rows.length} item</span>
+            <div class="dt-total">Total: <strong>${fmt(header.total_pembelian)}</strong></div>
+          </div>
+        </div>`:'<p class="td ts">Tidak ada detail.</p>'}
       </div>
-      <div class="modal-body">
-        <div class="form-grid">
-          <div class="field">
-            <label>No. Faktur *</label>
-            <input type="text" id="f-no-jual" placeholder="ex: PJ-2025-001" required />
-          </div>
-          <div class="field">
-            <label>Tanggal *</label>
-            <input type="date" id="f-tgl-jual" value="${new Date().toISOString().split('T')[0]}" required />
-          </div>
-          <div class="field full">
-            <label>Pelanggan</label>
-            <select id="f-pelanggan">
-              <option value="">-- Umum / Tanpa Pelanggan --</option>
-              ${state.data.pelanggan.map(p => `<option value="${p.$id}">${p.nama_pelanggan}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label>Total Harga Jual (Rp) *</label>
-            <input type="number" id="f-total-jual" placeholder="0" min="0" step="100" required />
-          </div>
-          <div class="field">
-            <label>Total HPP (Rp)</label>
-            <input type="number" id="f-total-hpp" placeholder="0" min="0" step="100" />
-          </div>
-          <div class="field full">
-            <label>Keterangan</label>
-            <input type="text" id="f-ket-jual" placeholder="Opsional" />
-          </div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-ghost" id="modal-cancel">Batal</button>
-        <button class="btn btn-primary" id="modal-save-penjualan" style="width:auto;">Simpan Penjualan</button>
-      </div>`
+      <div class="mof"><button class="btn btn-g btn-sm" id="mcls">Tutup</button></div>`)
   }
 
-  return `<div class="modal-overlay" id="modal-overlay"><div class="modal">${content}</div></div>`
+  // ── DETAIL VIEW: PENJUALAN ──
+  if (m.type === 'view-jual') {
+    const { header, rows } = m.data
+    return wrap('', `
+      ${head('Detail Penjualan')}
+      <div class="mob">
+        <div class="dv-row"><span class="dv-lbl">No. Faktur</span><span class="dv-val fm">${header.no_penjualan}</span></div>
+        <div class="dv-row"><span class="dv-lbl">Tanggal</span><span class="dv-val">${fmtDate(header.tanggal_penjualan)}</span></div>
+        <div class="dv-row"><span class="dv-lbl">Total Penjualan</span><span class="dv-val">${fmt(header.total_harga_jual)}</span></div>
+        <div class="dv-row"><span class="dv-lbl">Total HPP</span><span class="dv-val td">${fmt(header.total_harga_pokok)}</span></div>
+        <div class="dv-row"><span class="dv-lbl">Laba Kotor</span>
+          <span class="dv-val ta fm">${fmt(header.laba_kotor)}</span></div>
+        ${header.keterangan?`<div class="dv-row"><span class="dv-lbl">Keterangan</span><span class="dv-val">${header.keterangan}</span></div>`:''}
+        <hr/>
+        <div style="font-weight:600;font-size:.87rem;margin-bottom:10px">Rincian Barang</div>
+        ${rows.length ? `
+        <div class="dt-wrap">
+          <table class="dt"><thead><tr>
+            <th>Barang</th><th class="tr">Qty</th><th class="tr">Harga Jual</th>
+            <th class="tr">HPP/unit</th><th class="tr">Laba/unit</th><th class="tr">Subtotal Jual</th>
+          </tr></thead>
+          <tbody>${rows.map(r=>`<tr>
+            <td>${barangName(r.barang_id)}</td>
+            <td class="tr">${fmtNum(r.jumlah_keluar)}</td>
+            <td class="tr">${fmt(r.harga_jual_satuan)}</td>
+            <td class="tr td">${fmt(r.hpp_satuan)}</td>
+            <td class="tr ta">${fmt((r.harga_jual_satuan||0)-(r.hpp_satuan||0))}</td>
+            <td class="tr"><strong>${fmt(r.subtotal_jual)}</strong></td>
+          </tr>`).join('')}</tbody></table>
+          <div class="dt-foot">
+            <span class="td ts">${rows.length} item</span>
+            <div class="dt-total">Total: <strong>${fmt(header.total_harga_jual)}</strong></div>
+          </div>
+        </div>`:'<p class="td ts">Tidak ada detail.</p>'}
+      </div>
+      <div class="mof"><button class="btn btn-g btn-sm" id="mcls">Tutup</button></div>`)
+  }
+
+  return ''
+}
+
+// ─── ROW TEMPLATES ────────────────────────────────────────────
+const rowBeliHTML = (row, i, brgOpts) => `
+  <tr data-row="${i}">
+    <td><select class="rb-brg" data-i="${i}">
+      <option value="">-- Pilih Barang --</option>${brgOpts.replace(
+        `value="${row.barang_id}"`, `value="${row.barang_id}" selected`)}</select></td>
+    <td><input type="number" class="rb-qty" data-i="${i}" value="${row.jumlah||1}" min="0.01" step=".01"/></td>
+    <td><input type="number" class="rb-hrg" data-i="${i}" value="${row.harga_satuan||0}" min="0" step="100"/></td>
+    <td class="tr"><strong class="rb-sub" data-i="${i}">${fmt(row.subtotal||0)}</strong></td>
+    <td><button class="bic rb-del" data-i="${i}" style="color:var(--er)">${I.trash}</button></td>
+  </tr>`
+
+const rowJualHTML = (row, i, brgOpts) => `
+  <tr data-row="${i}">
+    <td><select class="rj-brg" data-i="${i}">
+      <option value="">-- Pilih Barang --</option>${brgOpts.replace(
+        `value="${row.barang_id}"`, `value="${row.barang_id}" selected`)}</select></td>
+    <td><input type="number" class="rj-qty" data-i="${i}" value="${row.jumlah||1}" min="0.01" step=".01"/></td>
+    <td><input type="number" class="rj-hj" data-i="${i}" value="${row.harga_jual||0}" min="0" step="100"/></td>
+    <td><input type="number" class="rj-hpp" data-i="${i}" value="${row.hpp_satuan||0}" min="0" step="100"/></td>
+    <td class="tr"><strong class="rj-sub" data-i="${i}">${fmt(row.subtotal_jual||0)}</strong></td>
+    <td><button class="bic rj-del" data-i="${i}" style="color:var(--er)">${I.trash}</button></td>
+  </tr>`
+
+// ─── SYNC DRAFT FROM DOM ──────────────────────────────────────
+const syncDraftBeli = () => {
+  if (!S.draft) return
+  // header
+  S.draft.header.no_pembelian      = document.getElementById('h-nob')?.value.trim()
+  S.draft.header.tanggal_pembelian = document.getElementById('h-tgl')?.value
+  S.draft.header.supplier_id       = document.getElementById('h-sup')?.value || null
+  S.draft.header.status            = document.getElementById('h-sts')?.value
+  S.draft.header.keterangan        = document.getElementById('h-ket')?.value.trim()
+  // rows
+  S.draft.rows.forEach((r,i) => {
+    r.barang_id   = document.querySelector(`.rb-brg[data-i="${i}"]`)?.value
+    r.jumlah      = parseFloat(document.querySelector(`.rb-qty[data-i="${i}"]`)?.value)||0
+    r.harga_satuan= parseFloat(document.querySelector(`.rb-hrg[data-i="${i}"]`)?.value)||0
+    r.subtotal    = r.jumlah * r.harga_satuan
+  })
+}
+
+const syncDraftJual = () => {
+  if (!S.draft) return
+  S.draft.header.no_penjualan      = document.getElementById('h-noj')?.value.trim()
+  S.draft.header.tanggal_penjualan = document.getElementById('h-tglj')?.value
+  S.draft.header.pelanggan_id      = document.getElementById('h-pel')?.value || null
+  S.draft.header.keterangan        = document.getElementById('h-ketj')?.value.trim()
+  S.draft.rows.forEach((r,i) => {
+    r.barang_id    = document.querySelector(`.rj-brg[data-i="${i}"]`)?.value
+    r.jumlah       = parseFloat(document.querySelector(`.rj-qty[data-i="${i}"]`)?.value)||0
+    r.harga_jual   = parseFloat(document.querySelector(`.rj-hj[data-i="${i}"]`)?.value)||0
+    r.hpp_satuan   = parseFloat(document.querySelector(`.rj-hpp[data-i="${i}"]`)?.value)||0
+    r.subtotal_jual= r.jumlah * r.harga_jual
+    r.subtotal_hpp = r.jumlah * r.hpp_satuan
+  })
+}
+
+// update subtotal display on-the-fly without full re-render
+const updateRowSubtotalBeli = (i) => {
+  const qty = parseFloat(document.querySelector(`.rb-qty[data-i="${i}"]`)?.value)||0
+  const hrg = parseFloat(document.querySelector(`.rb-hrg[data-i="${i}"]`)?.value)||0
+  const sub = document.querySelector(`.rb-sub[data-i="${i}"]`)
+  if (sub) sub.textContent = fmt(qty*hrg)
+  updateFooterBeli()
+}
+const updateFooterBeli = () => {
+  let total = 0
+  document.querySelectorAll('[data-row]').forEach(tr => {
+    const i   = tr.dataset.row
+    const qty = parseFloat(document.querySelector(`.rb-qty[data-i="${i}"]`)?.value)||0
+    const hrg = parseFloat(document.querySelector(`.rb-hrg[data-i="${i}"]`)?.value)||0
+    total += qty*hrg
+  })
+  const ft = document.querySelector('.dt-total strong')
+  if (ft) ft.textContent = fmt(total)
+  const cnt = document.querySelector('.dt-foot .td')
+  if (cnt) cnt.textContent = `${document.querySelectorAll('[data-row]').length} baris`
+}
+
+const updateRowSubtotalJual = (i) => {
+  const qty = parseFloat(document.querySelector(`.rj-qty[data-i="${i}"]`)?.value)||0
+  const hj  = parseFloat(document.querySelector(`.rj-hj[data-i="${i}"]`)?.value)||0
+  const sub = document.querySelector(`.rj-sub[data-i="${i}"]`)
+  if (sub) sub.textContent = fmt(qty*hj)
+  updateFooterJual()
+}
+const updateFooterJual = () => {
+  let totalJual=0, totalHpp=0
+  document.querySelectorAll('[data-row]').forEach(tr => {
+    const i   = tr.dataset.row
+    const qty = parseFloat(document.querySelector(`.rj-qty[data-i="${i}"]`)?.value)||0
+    const hj  = parseFloat(document.querySelector(`.rj-hj[data-i="${i}"]`)?.value)||0
+    const hpp = parseFloat(document.querySelector(`.rj-hpp[data-i="${i}"]`)?.value)||0
+    totalJual += qty*hj; totalHpp += qty*hpp
+  })
+  const fts = document.querySelectorAll('.dt-total strong')
+  if (fts[0]) fts[0].textContent = fmt(totalJual)
+  const hpp = document.querySelector('.dt-foot div div:first-child')
+  if (hpp) hpp.textContent = `HPP Total: ${fmt(totalHpp)}`
 }
 
 // ─── EVENTS ───────────────────────────────────────────────────
 const attachEvents = () => {
-  // Nav links
-  document.querySelectorAll('[data-nav]').forEach(el => {
-    el.addEventListener('click', () => navigate(el.dataset.nav))
-  })
+  // nav
+  document.querySelectorAll('[data-nav]').forEach(el =>
+    el.addEventListener('click', ()=>go(el.dataset.nav)))
 
-  // Menu toggle
-  document.getElementById('menu-btn')?.addEventListener('click', () => {
-    state.sidebar = !state.sidebar; render()
-  })
+  // sidebar
+  document.getElementById('mbtn')?.addEventListener('click', ()=>{S.sidebar=!S.sidebar;render()})
+  document.getElementById('sov')?.addEventListener('click',  ()=>{S.sidebar=false;render()})
 
-  document.getElementById('sidebar-overlay')?.addEventListener('click', () => {
-    state.sidebar = false; render()
-  })
-
-  // Auth
-  document.getElementById('logout-btn')?.addEventListener('click', logout)
-
-  document.getElementById('login-form')?.addEventListener('submit', e => {
+  // auth
+  document.getElementById('lbtn')?.addEventListener('click', logout)
+  document.getElementById('lf')?.addEventListener('submit', e=>{
     e.preventDefault()
-    login(document.getElementById('login-email').value, document.getElementById('login-pass').value)
+    login(document.getElementById('le').value, document.getElementById('lp').value)
+  })
+  document.getElementById('ff')?.addEventListener('submit', e=>{
+    e.preventDefault(); forgotPw(document.getElementById('fe').value)
   })
 
-  document.getElementById('forgot-form')?.addEventListener('submit', e => {
-    e.preventDefault()
-    forgotPassword(document.getElementById('forgot-email').value)
-  })
+  // search
+  document.getElementById('sch')?.addEventListener('input', e=>{S.search=e.target.value;render()})
 
-  // Search
-  document.getElementById('tbl-search')?.addEventListener('input', e => {
-    state.tableFilter = e.target.value; render()
+  // ── BARANG ──
+  document.getElementById('btn-add-brg')?.addEventListener('click', ()=>{
+    S.modal={type:'barang',data:{}}; render()
   })
-
-  // Barang
-  document.getElementById('btn-tambah-barang')?.addEventListener('click', () => {
-    state.modal = { type: 'barang', data: {} }; render()
-  })
-
-  document.querySelectorAll('.btn-edit-barang').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const item = state.data.barang.find(b => b.$id === btn.dataset.id)
-      state.modal = { type: 'barang', data: item }; render()
-    })
-  })
-
-  document.querySelectorAll('[data-action="del-barang"]').forEach(btn => {
-    btn.addEventListener('click', () => deleteBarang(btn.dataset.id))
-  })
-
-  document.getElementById('modal-save-barang')?.addEventListener('click', () => {
-    const id = document.getElementById('modal-save-barang').dataset.id
+  document.querySelectorAll('[data-edit-brg]').forEach(el=>el.addEventListener('click',()=>{
+    const b = S.data.barang.find(x=>x.$id===el.dataset.editBrg)
+    S.modal={type:'barang',data:b}; render()
+  }))
+  document.querySelectorAll('[data-del-brg]').forEach(el=>el.addEventListener('click',()=>
+    deleteBarang(el.dataset.delBrg)))
+  document.getElementById('msb-brg')?.addEventListener('click', ()=>{
+    const id = S.modal?.data?.$id
     const data = {
-      kode_barang: document.getElementById('f-kode').value.trim(),
-      nama_barang: document.getElementById('f-nama').value.trim(),
-      satuan: document.getElementById('f-satuan').value.trim(),
-      kategori: document.getElementById('f-kategori').value,
-      stok_awal: parseFloat(document.getElementById('f-stok-awal').value) || 0,
-      stok_sekarang: parseFloat(document.getElementById('f-stok').value) || 0,
-      harga_jual: parseFloat(document.getElementById('f-harga').value) || 0,
-      keterangan: document.getElementById('f-ket').value.trim(),
-      aktif: true,
+      kode_barang   : document.getElementById('f-kb').value.trim(),
+      nama_barang   : document.getElementById('f-nb').value.trim(),
+      satuan        : document.getElementById('f-sat').value.trim(),
+      kategori      : document.getElementById('f-kat').value,
+      stok_awal     : parseFloat(document.getElementById('f-sa').value)||0,
+      stok_sekarang : parseFloat(document.getElementById('f-ss').value)||0,
+      harga_jual    : parseFloat(document.getElementById('f-hj').value)||0,
+      keterangan    : document.getElementById('f-ket').value.trim(),
+      aktif         : true,
     }
-    if (!data.kode_barang || !data.nama_barang || !data.satuan) {
-      showToast('Kode, nama, dan satuan wajib diisi.', 'error'); return
+    if (!data.kode_barang||!data.nama_barang||!data.satuan){
+      toast('Kode, nama, dan satuan wajib diisi.','err'); return}
+    saveBarang(data, id||null)
+  })
+
+  // ── SUPPLIER ──
+  document.getElementById('btn-add-sup')?.addEventListener('click', ()=>{
+    S.modal={type:'supplier',data:{}}; render()
+  })
+  document.querySelectorAll('[data-edit-sup]').forEach(el=>el.addEventListener('click',()=>{
+    const s = S.data.supplier.find(x=>x.$id===el.dataset.editSup)
+    S.modal={type:'supplier',data:s}; render()
+  }))
+  document.querySelectorAll('[data-del-sup]').forEach(el=>el.addEventListener('click',()=>
+    deleteSupplier(el.dataset.delSup)))
+  document.getElementById('msb-sup')?.addEventListener('click', ()=>{
+    const id = S.modal?.data?.$id
+    const data = {
+      kode_supplier : document.getElementById('f-ks').value.trim(),
+      nama_supplier : document.getElementById('f-ns').value.trim(),
+      nama_kontak   : document.getElementById('f-nk').value.trim(),
+      telepon       : document.getElementById('f-tel').value.trim(),
+      email         : document.getElementById('f-em').value.trim(),
+      kota          : document.getElementById('f-kot').value.trim(),
+      alamat        : document.getElementById('f-alm').value.trim(),
+      keterangan    : document.getElementById('f-kets').value.trim(),
+      aktif         : true,
     }
-    saveBarang(data, id || null)
+    if (!data.kode_supplier||!data.nama_supplier){
+      toast('Kode dan nama supplier wajib diisi.','err'); return}
+    saveSupplier(data, id||null)
   })
 
-  // Pembelian
-  document.getElementById('btn-tambah-pembelian')?.addEventListener('click', () => {
-    state.modal = { type: 'pembelian' }; render()
+  // ── PEMBELIAN FORM ──
+  document.getElementById('btn-add-beli')?.addEventListener('click', ()=>{
+    S.draft = { header:{}, rows:[] }
+    S.modal = { type:'pembelian-form' }; render()
   })
 
-  document.getElementById('modal-save-pembelian')?.addEventListener('click', async () => {
-    const no = document.getElementById('f-no-beli').value.trim()
-    const tgl = document.getElementById('f-tgl-beli').value
-    const total = parseFloat(document.getElementById('f-total-beli').value) || 0
-    if (!no || !tgl || !total) { showToast('Harap lengkapi data wajib.', 'error'); return }
-    setLoading(true)
-    try {
-      await db.createDocument(DATABASE_ID, C.PEMBELIAN, ID.unique(), {
-        no_pembelian: no,
-        tanggal_pembelian: new Date(tgl).toISOString(),
-        supplier_id: document.getElementById('f-supplier').value || null,
-        total_pembelian: total,
-        status: document.getElementById('f-status-beli').value,
-        keterangan: document.getElementById('f-ket-beli').value.trim(),
-      })
-      showToast('Pembelian berhasil dicatat.')
-      state.modal = null; loadPembelian()
-    } catch (e) { showToast(e.message || 'Gagal menyimpan.', 'error') }
-    finally { setLoading(false) }
+  // add row pembelian
+  document.getElementById('btn-add-row-beli')?.addEventListener('click', ()=>{
+    syncDraftBeli()
+    S.draft.rows.push({ barang_id:'', jumlah:1, harga_satuan:0, subtotal:0 })
+    S.modal = { type:'pembelian-form' }; render()
   })
 
-  // Penjualan
-  document.getElementById('btn-tambah-penjualan')?.addEventListener('click', () => {
-    state.modal = { type: 'penjualan' }; render()
+  // row interactions pembelian (live)
+  document.querySelectorAll('.rb-brg').forEach(sel=>sel.addEventListener('change', e=>{
+    const i   = e.target.dataset.i
+    const opt = e.target.options[e.target.selectedIndex]
+    const hrg = document.querySelector(`.rb-hrg[data-i="${i}"]`)
+    if (hrg && opt.dataset.harga) hrg.value = opt.dataset.harga
+    updateRowSubtotalBeli(i)
+  }))
+  document.querySelectorAll('.rb-qty,.rb-hrg').forEach(inp=>inp.addEventListener('input', e=>
+    updateRowSubtotalBeli(e.target.dataset.i)))
+  document.querySelectorAll('.rb-del').forEach(btn=>btn.addEventListener('click', e=>{
+    syncDraftBeli()
+    const i = parseInt(e.currentTarget.dataset.i)
+    S.draft.rows.splice(i,1)
+    S.modal = {type:'pembelian-form'}; render()
+  }))
+
+  document.getElementById('msb-beli')?.addEventListener('click', ()=>{
+    syncDraftBeli(); savePembelian()
   })
 
-  document.getElementById('modal-save-penjualan')?.addEventListener('click', async () => {
-    const no = document.getElementById('f-no-jual').value.trim()
-    const tgl = document.getElementById('f-tgl-jual').value
-    const totalJual = parseFloat(document.getElementById('f-total-jual').value) || 0
-    const totalHpp = parseFloat(document.getElementById('f-total-hpp').value) || 0
-    if (!no || !tgl || !totalJual) { showToast('Harap lengkapi data wajib.', 'error'); return }
-    setLoading(true)
-    try {
-      await db.createDocument(DATABASE_ID, C.PENJUALAN, ID.unique(), {
-        no_penjualan: no,
-        tanggal_penjualan: new Date(tgl).toISOString(),
-        pelanggan_id: document.getElementById('f-pelanggan').value || null,
-        total_harga_jual: totalJual,
-        total_harga_pokok: totalHpp,
-        laba_kotor: totalJual - totalHpp,
-        keterangan: document.getElementById('f-ket-jual').value.trim(),
-      })
-      showToast('Penjualan berhasil dicatat.')
-      state.modal = null; loadPenjualan()
-    } catch (e) { showToast(e.message || 'Gagal menyimpan.', 'error') }
-    finally { setLoading(false) }
+  // view detail pembelian
+  document.querySelectorAll('[data-view-beli]').forEach(el=>el.addEventListener('click', async ()=>{
+    const header = S.data.pembelian.find(p=>p.$id===el.dataset.viewBeli)
+    busy(true)
+    const rows = await loadDetailPembelian(header.$id)
+    busy(false)
+    S.modal = { type:'view-beli', data:{ header, rows } }; render()
+  }))
+
+  // ── PENJUALAN FORM ──
+  document.getElementById('btn-add-jual')?.addEventListener('click', ()=>{
+    S.draft = { header:{}, rows:[] }
+    S.modal = { type:'penjualan-form' }; render()
   })
 
-  // Modal close
-  document.getElementById('modal-close')?.addEventListener('click', () => { state.modal = null; render() })
-  document.getElementById('modal-cancel')?.addEventListener('click', () => { state.modal = null; render() })
-  document.getElementById('modal-overlay')?.addEventListener('click', e => {
-    if (e.target === e.currentTarget) { state.modal = null; render() }
+  document.getElementById('btn-add-row-jual')?.addEventListener('click', ()=>{
+    syncDraftJual()
+    S.draft.rows.push({ barang_id:'', jumlah:1, harga_jual:0, hpp_satuan:0, subtotal_jual:0, subtotal_hpp:0 })
+    S.modal = { type:'penjualan-form' }; render()
+  })
+
+  document.querySelectorAll('.rj-brg').forEach(sel=>sel.addEventListener('change', e=>{
+    const i   = e.target.dataset.i
+    const opt = e.target.options[e.target.selectedIndex]
+    const hj  = document.querySelector(`.rj-hj[data-i="${i}"]`)
+    if (hj && opt.dataset.jual) hj.value = opt.dataset.jual
+    updateRowSubtotalJual(i)
+  }))
+  document.querySelectorAll('.rj-qty,.rj-hj,.rj-hpp').forEach(inp=>inp.addEventListener('input', e=>
+    updateRowSubtotalJual(e.target.dataset.i)))
+  document.querySelectorAll('.rj-del').forEach(btn=>btn.addEventListener('click', e=>{
+    syncDraftJual()
+    const i = parseInt(e.currentTarget.dataset.i)
+    S.draft.rows.splice(i,1)
+    S.modal = {type:'penjualan-form'}; render()
+  }))
+
+  document.getElementById('msb-jual')?.addEventListener('click', ()=>{
+    syncDraftJual(); savePenjualan()
+  })
+
+  // view detail penjualan
+  document.querySelectorAll('[data-view-jual]').forEach(el=>el.addEventListener('click', async ()=>{
+    const header = S.data.penjualan.find(p=>p.$id===el.dataset.viewJual)
+    busy(true)
+    const rows = await loadDetailPenjualan(header.$id)
+    busy(false)
+    S.modal = { type:'view-jual', data:{ header, rows } }; render()
+  }))
+
+  // modal close
+  document.getElementById('mcls')?.addEventListener('click', ()=>{ S.modal=null; S.draft=null; render() })
+  document.getElementById('mcan')?.addEventListener('click', ()=>{ S.modal=null; S.draft=null; render() })
+  document.getElementById('mov')?.addEventListener('click', e=>{
+    if (e.target===e.currentTarget){ S.modal=null; S.draft=null; render() }
   })
 }
 
-// ─── PWA SERVICE WORKER ───────────────────────────────────────
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {})
-  })
-}
+// ─── PWA ─────────────────────────────────────────────────────
+if ('serviceWorker' in navigator)
+  window.addEventListener('load', ()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}))
 
 // ─── BOOT ─────────────────────────────────────────────────────
-injectStyles()
+injectCSS()
 render()
 checkSession()

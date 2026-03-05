@@ -1,7 +1,7 @@
 {
-  "name": "digital-sales-pwa",
+  "name": "karya-jaya-inventory",
   "version": "1.0.0",
-  "description": "Digital Product Sales PWA — PT Semua Aplikasi Indonesia",
+  "description": "Sistem Informasi Akuntansi Inventory - Peternakan Karya Jaya",
   "type": "module",
   "scripts": {
     "dev": "vite",

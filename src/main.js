@@ -7,9 +7,9 @@
 import { Client, Account, Databases, Query, ID } from 'appwrite'
 
 // ─── APPWRITE CONFIG ─────────────────────────────────────────
-const APPWRITE_ENDPOINT = 'https://cloud.appwrite.io/v1'
-const APPWRITE_PROJECT_ID = 'YOUR_PROJECT_ID'   // ← ganti
-const DATABASE_ID = 'karya_jaya_db'
+const APPWRITE_ENDPOINT = import.meta.env.VITE_APPWRITE_ENDPOINT   || 'https://cloud.appwrite.io/v1'
+const APPWRITE_PROJECT_ID = import.meta.env.VITE_APPWRITE_PROJECT_ID || 'YOUR_PROJECT_ID'
+const DATABASE_ID = import.meta.env.VITE_APPWRITE_DB_ID ||'karya_jaya_db'
 
 const C = {
   BARANG: 'barang',

@@ -43,6 +43,7 @@ let S = {
   search  : '',
   modal   : null,
   draft   : null,   // { header:{}, rows:[] }
+  resetParams : null,  // { userId, secret } — diisi dari URL saat boot
   laporanFilter : { tahun: new Date().getFullYear(), bulan: '' },
   data: {
     barang:[], supplier:[], pelanggan:[],
@@ -78,6 +79,16 @@ const busy = (v) => { S.loading = v; render() }
 
 // ─── AUTH ────────────────────────────────────────────────────
 const checkSession = async () => {
+  // Deteksi link reset password dari email Appwrite (?userId=…&secret=…)
+  const params = new URLSearchParams(location.search)
+  const userId = params.get('userId')
+  const secret = params.get('secret')
+  if (userId && secret) {
+    S.resetParams = { userId, secret }
+    S.page = 'reset'
+    render()
+    return
+  }
   try   { S.user = await account.get(); go('dashboard') }
   catch { go('login') }
 }
@@ -98,9 +109,28 @@ const logout = async () => {
 const forgotPw = async (email) => {
   busy(true)
   try {
-    await account.createRecovery(email, `${location.origin}/reset`)
+    await account.createRecovery(email, `${location.origin}`)
     toast('Link reset dikirim. Cek inbox Anda.'); go('login')
   } catch(e) { toast(e.message || 'Gagal mengirim email.', 'err') }
+  finally { busy(false) }
+}
+
+const resetPw = async (userId, secret, pass, pass2) => {
+  if (!pass || pass.length < 8) {
+    toast('Password minimal 8 karakter.', 'err'); return
+  }
+  if (pass !== pass2) {
+    toast('Konfirmasi password tidak cocok.', 'err'); return
+  }
+  busy(true)
+  try {
+    await account.updateRecovery(userId, secret, pass)
+    toast('Password berhasil diubah! Silakan login.')
+    // bersihkan query string lalu ke login
+    history.replaceState(null, '', location.pathname)
+    S.resetParams = null
+    go('login')
+  } catch(e) { toast(e.message || 'Gagal mengubah password.', 'err') }
   finally { busy(false) }
 }
 
@@ -835,7 +865,10 @@ const NAV = [
 const render = () => {
   const app = document.getElementById('app'); if (!app) return
   injectCSS()
-  let html = S.user ? renderShell() : (S.page==='forgot' ? renderForgot() : renderLogin())
+  let html = S.user ? renderShell()
+           : S.page === 'reset'  ? renderReset()
+           : S.page === 'forgot' ? renderForgot()
+           : renderLogin()
   if (S.toast) html += `<div class="tst"><div class="${S.toast.type==='ok'?'tok':'terr'}">${S.toast.type==='ok'?'✓':'✕'} ${S.toast.msg}</div></div>`
   if (S.modal) html += renderModal()
   app.innerHTML = html
@@ -896,6 +929,40 @@ const renderForgot = () => `
         ${S.loading?'<span class="spin spin-sm"></span> Mengirim…':'Kirim Link Reset'}</button>
       <div style="text-align:center"><span class="link" data-nav="login">← Kembali ke Login</span></div>
     </form>
+  </div></div>
+</div>`
+
+const renderReset = () => `
+<div class="aw">
+  <div class="ap"><div class="apl">Karya Jaya</div>
+    <div class="apc"><span class="apb">Pemulihan Akun</span>
+      <h2>Buat Password<br><em>Baru</em></h2>
+      <p>Masukkan password baru Anda. Gunakan minimal 8 karakter agar akun tetap aman.</p>
+      <div class="aps">
+        <div><div class="asn">Aman</div><div class="asl">Min. 8 karakter</div></div>
+        <div><div class="asn">Sekali</div><div class="asl">Link hanya 1x pakai</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="afw"><div class="afi">
+    <div class="aml">Karya Jaya</div>
+    <div class="atg">Buat Password Baru</div>
+    <h1 class="ath">Password Baru</h1>
+    <p class="asu">Masukkan dan konfirmasi password baru Anda</p>
+    <form id="rf">
+      <div class="f"><label>Password Baru</label>
+        <div class="iiw"><span class="ii">${I.lock}</span>
+          <input type="password" id="rp1" placeholder="Minimal 8 karakter" required minlength="8" autocomplete="new-password"/></div></div>
+      <div class="f"><label>Konfirmasi Password</label>
+        <div class="iiw"><span class="ii">${I.lock}</span>
+          <input type="password" id="rp2" placeholder="Ulangi password baru" required minlength="8" autocomplete="new-password"/></div></div>
+      <div id="pw-match" style="font-size:.8rem;margin-bottom:16px;min-height:18px"></div>
+      <button type="submit" class="btn btn-p" ${S.loading?'disabled':''}>
+        ${S.loading?'<span class="spin spin-sm"></span> Menyimpan…':'Simpan Password Baru'}</button>
+    </form>
+    <div style="text-align:center;margin-top:18px">
+      <span class="link" data-nav="login">← Batal, kembali ke Login</span>
+    </div>
   </div></div>
 </div>`
 
@@ -1494,6 +1561,30 @@ const attachEvents = () => {
   document.getElementById('lbtn')?.addEventListener('click',logout)
   document.getElementById('lf')?.addEventListener('submit',e=>{e.preventDefault();login(document.getElementById('le').value,document.getElementById('lp').value)})
   document.getElementById('ff')?.addEventListener('submit',e=>{e.preventDefault();forgotPw(document.getElementById('fe').value)})
+
+  // reset password (dari link email)
+  document.getElementById('rf')?.addEventListener('submit', e => {
+    e.preventDefault()
+    const p = S.resetParams
+    if (!p) { toast('Link reset tidak valid.', 'err'); return }
+    resetPw(p.userId, p.secret,
+      document.getElementById('rp1').value,
+      document.getElementById('rp2').value)
+  })
+  // live match indicator
+  const rp1 = document.getElementById('rp1')
+  const rp2 = document.getElementById('rp2')
+  const matchEl = document.getElementById('pw-match')
+  const checkMatch = () => {
+    if (!matchEl || !rp2.value) { if(matchEl) matchEl.textContent=''; return }
+    if (rp1.value === rp2.value) {
+      matchEl.innerHTML = '<span style="color:var(--ac)">✓ Password cocok</span>'
+    } else {
+      matchEl.innerHTML = '<span style="color:var(--er)">✕ Password tidak cocok</span>'
+    }
+  }
+  rp1?.addEventListener('input', checkMatch)
+  rp2?.addEventListener('input', checkMatch)
 
   // search
   document.getElementById('sch')?.addEventListener('input',e=>{S.search=e.target.value;render()})

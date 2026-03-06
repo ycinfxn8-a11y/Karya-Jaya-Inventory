@@ -771,7 +771,7 @@ body{font-family:var(--fb);background:var(--off);color:var(--t);min-height:100dv
 .av{width:32px;height:32px;border-radius:50%;background:var(--ac);color:#fff;display:flex;align-items:center;justify-content:center;font-family:var(--fd);font-size:.85rem;flex-shrink:0}
 .un{font-size:.82rem;font-weight:500;color:var(--t);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ur{font-size:.68rem;color:var(--t3)}
-.mc{flex:1;margin-left:var(--sw);min-height:100dvh;display:flex;flex-direction:column}
+.mc{flex:1;margin-left:var(--sw);min-height:100dvh;display:flex;flex-direction:column;overflow-x:hidden;min-width:0}
 @media(max-width:1024px){.mc{margin-left:0}}
 .tbar{height:var(--hh);background:var(--w);border-bottom:1px solid var(--bl);display:flex;align-items:center;padding:0 22px;gap:12px;position:sticky;top:0;z-index:100;box-shadow:var(--sh0)}
 .tbm{display:none;align-items:center;justify-content:center;width:36px;height:36px;border-radius:7px;border:1.5px solid var(--border);background:transparent;cursor:pointer;color:var(--t2);flex-shrink:0}
@@ -800,7 +800,7 @@ body{font-family:var(--fb);background:var(--off);color:var(--t);min-height:100dv
 .slb{font-size:.76rem;color:var(--t3)}
 
 /* TABLE */
-.tw{overflow-x:auto;border-radius:var(--r);border:1px solid var(--bl);background:var(--w);box-shadow:var(--sh0)}
+.tw{border-radius:var(--r);border:1px solid var(--bl);background:var(--w);box-shadow:var(--sh0);overflow:hidden}
 .ttb{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;border-bottom:1px solid var(--bl);gap:10px;flex-wrap:wrap}
 .ttit{font-weight:600;font-size:.85rem;color:var(--t)}
 .si-inp{padding:7px 12px 7px 32px;border:1.5px solid var(--border);border-radius:var(--rs);font-family:var(--fb);font-size:.83rem;width:190px;outline:none;
@@ -808,10 +808,15 @@ body{font-family:var(--fb);background:var(--off);color:var(--t);min-height:100dv
   color:var(--t);transition:border-color var(--tr)}
 .si-inp:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acl);outline:none}
 @media(max-width:480px){.si-inp{width:100%}}
-table{width:100%;border-collapse:collapse;min-width:480px}
+.tbl-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tbl-scroll::-webkit-scrollbar{height:5px}
+.tbl-scroll::-webkit-scrollbar-track{background:var(--off)}
+.tbl-scroll::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+.tbl-scroll::-webkit-scrollbar-thumb:hover{background:var(--t3)}
+table{border-collapse:collapse;white-space:nowrap;min-width:100%}
 thead tr{background:var(--off);border-bottom:1px solid var(--bl)}
 th{padding:8px 13px;text-align:left;font-size:.7rem;font-weight:600;color:var(--t3);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
-td{padding:10px 13px;font-size:.845rem;color:var(--t);border-bottom:1px solid var(--bl)}
+td{padding:10px 13px;font-size:.845rem;color:var(--t);border-bottom:1px solid var(--bl);white-space:nowrap}
 tr:last-child td{border-bottom:none}
 tr:hover td{background:var(--off)}
 .tda{display:flex;gap:5px;align-items:center}
@@ -859,7 +864,11 @@ hr{border:none;border-top:1px solid var(--bl);margin:14px 0}
 .dt tr:last-child td{border-bottom:none}
 .dt input,.dt select{padding:6px 9px;border:1.5px solid var(--border);border-radius:5px;font-family:var(--fb);font-size:.82rem;color:var(--t);background:var(--w);outline:none;width:100%;transition:border-color var(--tr)}
 .dt input:focus,.dt select:focus{border-color:var(--ac);box-shadow:0 0 0 2px var(--acl)}
-.dt-wrap{border:1px solid var(--bl);border-radius:var(--rs);overflow:hidden;margin-bottom:12px}
+.dt-wrap{border:1px solid var(--bl);border-radius:var(--rs);overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:12px;width:100%}
+.dt-wrap::-webkit-scrollbar{height:5px}
+.dt-wrap::-webkit-scrollbar-track{background:var(--off)}
+.dt-wrap::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+.dt{min-width:480px}
 .dt-foot{display:flex;justify-content:space-between;align-items:center;padding:9px 13px;background:var(--off);border-top:1px solid var(--bl)}
 .dt-tot{font-family:var(--fd);font-size:.95rem;color:var(--t);letter-spacing:-.01em}
 .hpp-hint{font-size:.7rem;color:var(--in);background:var(--inl);padding:2px 7px;border-radius:4px;white-space:nowrap}
@@ -892,6 +901,10 @@ hr{border:none;border-top:1px solid var(--bl);margin:14px 0}
 /* TOAST */
 .tst{position:fixed;bottom:20px;right:20px;z-index:1000;animation:sir .3s ease}
 @media(max-width:480px){.tst{left:12px;right:12px;bottom:12px}}
+@media(max-width:640px){
+  .pager{flex-direction:column;align-items:flex-start;gap:8px}
+  .pg-size::before{display:none}
+}
 .tst div{display:flex;align-items:center;gap:10px;padding:12px 16px;border-radius:var(--r);font-size:.855rem;box-shadow:var(--sh2);max-width:340px}
 .tok{background:var(--ac);color:#fff}.terr{background:var(--er);color:#fff}
 
@@ -905,7 +918,7 @@ hr{border:none;border-top:1px solid var(--bl);margin:14px 0}
 @media(max-width:900px){.dgrid{grid-template-columns:1fr}}
 
 /* MISC */
-.fm{font-weight:500}.ts{font-size:.875rem}.tx{font-size:.74rem}.td{color:var(--t3)}.ta{color:var(--ac)}.ter{color:var(--er)}
+.fm{font-weight:500;white-space:normal;min-width:120px;max-width:240px}.ts{font-size:.875rem}.tx{font-size:.74rem}.td{color:var(--t3)}.ta{color:var(--ac)}.ter{color:var(--er)}
 .flex{display:flex;align-items:center}.gap2{gap:8px}.mla{margin-left:auto}
 .mt3{margin-top:12px}.mb3{margin-bottom:12px}
 .hm{}@media(max-width:640px){.hm{display:none!important}}
@@ -1126,14 +1139,14 @@ const renderDashboard = () => {
   <div class="dgrid">
     <div class="tw">
       <div class="ttb"><div class="ttit">Pembelian Terbaru</div><span class="link ts" data-nav="pembelian">Lihat semua →</span></div>
-      ${d.recentBeli.length?`<table><thead><tr><th>Faktur</th><th>Tanggal</th><th class="tr">Total</th></tr></thead>
-      <tbody>${d.recentBeli.map(p=>`<tr><td class="fm">${p.no_pembelian}</td><td class="td">${fmtDate(p.tanggal_pembelian)}</td><td class="tr">${fmt(p.total_pembelian)}</td></tr>`).join('')}</tbody></table>`
+      ${d.recentBeli.length?`<div class="tbl-scroll"><table><thead><tr><th>Faktur</th><th>Tanggal</th><th class="tr">Total</th></tr></thead>
+      <tbody>${d.recentBeli.map(p=>`<tr><td class="fm">${p.no_pembelian}</td><td class="td">${fmtDate(p.tanggal_pembelian)}</td><td class="tr">${fmt(p.total_pembelian)}</td></tr>`).join('')}</tbody></table></div>`
       :'<div class="empty"><p>Belum ada pembelian.</p></div>'}
     </div>
     <div class="tw">
       <div class="ttb"><div class="ttit">Penjualan Terbaru</div><span class="link ts" data-nav="penjualan">Lihat semua →</span></div>
-      ${d.recentJual.length?`<table><thead><tr><th>Faktur</th><th>Tanggal</th><th class="tr">Laba</th></tr></thead>
-      <tbody>${d.recentJual.map(p=>`<tr><td class="fm">${p.no_penjualan}</td><td class="td">${fmtDate(p.tanggal_penjualan)}</td><td class="tr"><span class="badge bg">${fmt(p.laba_kotor)}</span></td></tr>`).join('')}</tbody></table>`
+      ${d.recentJual.length?`<div class="tbl-scroll"><table><thead><tr><th>Faktur</th><th>Tanggal</th><th class="tr">Laba</th></tr></thead>
+      <tbody>${d.recentJual.map(p=>`<tr><td class="fm">${p.no_penjualan}</td><td class="td">${fmtDate(p.tanggal_penjualan)}</td><td class="tr"><span class="badge bg">${fmt(p.laba_kotor)}</span></td></tr>`).join('')}</tbody></table></div>`
       :'<div class="empty"><p>Belum ada penjualan.</p></div>'}
     </div>
   </div>`
@@ -1150,21 +1163,23 @@ const renderBarang = () => {
   <div class="tw">
     <div class="ttb"><div class="ttit">Daftar Barang</div>
       <input class="si-inp" id="sch" placeholder="Cari nama / kode…" value="${S.search}" autocomplete="off"/></div>
-    ${items.length?`<table><thead><tr><th>Kode</th><th>Nama</th><th>Kategori</th><th>Satuan</th><th class="tr">Stok</th><th class="tr">Harga Jual</th><th>Status</th><th></th></tr></thead>
+    ${items.length?`<div class="tbl-scroll"><table class="rt"><thead><tr><th>Kode</th><th>Nama</th><th>Kategori</th><th>Satuan</th><th class="tr">Stok</th><th class="tr">Harga Jual</th><th>Status</th><th></th></tr></thead>
     <tbody>${items.map(b=>{
       const pct=Math.min(100,(b.stok_sekarang/(b.stok_awal||b.stok_sekarang||1))*100)
       const clr=pct>50?'var(--ac)':pct>20?'var(--go)':'var(--er)'
       return `<tr>
-        <td><span class="badge bb">${b.kode_barang}</span></td>
-        <td class="fm">${b.nama_barang}</td><td class="td">${b.kategori||'-'}</td><td>${b.satuan}</td>
-        <td class="tr"><strong>${fmtNum(b.stok_sekarang)}</strong>
+        <td data-label="Kode"><span class="badge bb">${b.kode_barang}</span></td>
+        <td data-label="Nama" class="fm">${b.nama_barang}</td>
+        <td data-label="Kategori" class="td">${b.kategori||'-'}</td>
+        <td data-label="Satuan">${b.satuan}</td>
+        <td data-label="Stok" class="tr"><strong>${fmtNum(b.stok_sekarang)}</strong>
           <div class="stk-bar"><div class="stk-fill" style="width:${pct}%;background:${clr}"></div></div></td>
-        <td class="tr">${fmt(b.harga_jual)}</td>
-        <td><span class="badge ${b.aktif?'bg':'br'}">${b.aktif?'Aktif':'Nonaktif'}</span></td>
-        <td><div class="tda">
+        <td data-label="Harga Jual" class="tr">${fmt(b.harga_jual)}</td>
+        <td data-label="Status"><span class="badge ${b.aktif?'bg':'br'}">${b.aktif?'Aktif':'Nonaktif'}</span></td>
+        <td class="td-act"><div class="tda">
           <button class="bic" data-edit-brg="${b.$id}">${I.edit}</button>
           <button class="bic" data-del-brg="${b.$id}" style="color:var(--er)">${I.trash}</button>
-        </div></td></tr>`}).join('')}</tbody></table>
+        </div></td></tr>`}).join('')}</tbody></table></div>
     ${renderPager(filtered.length, S.data.barang.length)}`
     :`<div class="empty">${I.box}<p>${q?'Tidak ada hasil.':'Belum ada data barang.'}</p></div>`}
   </div>`
@@ -1181,16 +1196,18 @@ const renderSupplier = () => {
   <div class="tw">
     <div class="ttb"><div class="ttit">Daftar Supplier</div>
       <input class="si-inp" id="sch" placeholder="Cari nama, kode, kota…" value="${S.search}" autocomplete="off"/></div>
-    ${items.length?`<table><thead><tr><th>Kode</th><th>Nama Supplier</th><th>Kontak</th><th>Telepon</th><th>Kota</th><th>Status</th><th></th></tr></thead>
+    ${items.length?`<div class="tbl-scroll"><table class="rt"><thead><tr><th>Kode</th><th>Nama Supplier</th><th>Kontak</th><th>Telepon</th><th>Kota</th><th>Status</th><th></th></tr></thead>
     <tbody>${items.map(s=>`<tr>
-      <td><span class="badge bb">${s.kode_supplier}</span></td>
-      <td><div class="fm">${s.nama_supplier}</div>${s.email?`<div class="tx td">${s.email}</div>`:''}</td>
-      <td class="td">${s.nama_kontak||'-'}</td><td>${s.telepon||'-'}</td><td>${s.kota||'-'}</td>
-      <td><span class="badge ${s.aktif!==false?'bg':'br'}">${s.aktif!==false?'Aktif':'Nonaktif'}</span></td>
-      <td><div class="tda">
+      <td data-label="Kode"><span class="badge bb">${s.kode_supplier}</span></td>
+      <td data-label="Nama"><div class="fm">${s.nama_supplier}</div>${s.email?`<div class="tx td">${s.email}</div>`:''}</td>
+      <td data-label="Kontak" class="td">${s.nama_kontak||'-'}</td>
+      <td data-label="Telepon">${s.telepon||'-'}</td>
+      <td data-label="Kota">${s.kota||'-'}</td>
+      <td data-label="Status"><span class="badge ${s.aktif!==false?'bg':'br'}">${s.aktif!==false?'Aktif':'Nonaktif'}</span></td>
+      <td class="td-act"><div class="tda">
         <button class="bic" data-edit-sup="${s.$id}">${I.edit}</button>
         <button class="bic" data-del-sup="${s.$id}" style="color:var(--er)">${I.trash}</button>
-      </div></td></tr>`).join('')}</tbody></table>
+      </div></td></tr>`).join('')}</tbody></table></div>
     ${renderPager(filtered.length, S.data.supplier.length)}`
     :`<div class="empty">${I.truck}<p>${q?'Tidak ada hasil.':'Belum ada data supplier.'}</p></div>`}
   </div>`
@@ -1211,7 +1228,7 @@ const renderPelanggan = () => {
   <div class="tw">
     <div class="ttb"><div class="ttit">Daftar Pelanggan</div>
       <input class="si-inp" id="sch" placeholder="Cari nama, kode, kota…" value="${S.search}" autocomplete="off"/></div>
-    ${items.length ? `<table><thead><tr>
+    ${items.length ? `<div class="tbl-scroll"><table class="rt"><thead><tr>
       <th>Kode</th><th>Nama Pelanggan</th><th>Telepon</th><th>Kota</th>
       <th class="tr">Total Transaksi</th><th>Status</th><th></th>
     </tr></thead>
@@ -1220,17 +1237,18 @@ const renderPelanggan = () => {
         .filter(j => j.pelanggan_id === p.$id)
         .reduce((s, j) => s + (j.total_harga_jual||0), 0)
       return `<tr>
-        <td><span class="badge bb">${p.kode_pelanggan||'-'}</span></td>
-        <td><div class="fm">${p.nama_pelanggan}</div>${p.email?`<div class="tx td">${p.email}</div>`:''}</td>
-        <td>${p.telepon||'-'}</td><td class="td">${p.kota||'-'}</td>
-        <td class="tr">${totalBeli?fmt(totalBeli):'<span class="td tx">-</span>'}</td>
-        <td><span class="badge ${p.aktif!==false?'bg':'br'}">${p.aktif!==false?'Aktif':'Nonaktif'}</span></td>
-        <td><div class="tda">
+        <td data-label="Kode"><span class="badge bb">${p.kode_pelanggan||'-'}</span></td>
+        <td data-label="Nama"><div class="fm">${p.nama_pelanggan}</div>${p.email?`<div class="tx td">${p.email}</div>`:''}</td>
+        <td data-label="Telepon">${p.telepon||'-'}</td>
+        <td data-label="Kota" class="td">${p.kota||'-'}</td>
+        <td data-label="Total Transaksi" class="tr">${totalBeli?fmt(totalBeli):'<span class="td tx">-</span>'}</td>
+        <td data-label="Status"><span class="badge ${p.aktif!==false?'bg':'br'}">${p.aktif!==false?'Aktif':'Nonaktif'}</span></td>
+        <td class="td-act"><div class="tda">
           <button class="bic" data-edit-pel="${p.$id}">${I.edit}</button>
           <button class="bic" data-del-pel="${p.$id}" style="color:var(--er)">${I.trash}</button>
         </div></td>
       </tr>`}).join('')}
-    </tbody></table>
+    </tbody></table></div>
     ${renderPager(filtered.length, S.data.pelanggan.length)}`
     : `<div class="empty">${I.users}
        <p>${q?'Tidak ada hasil pencarian.':'Belum ada data pelanggan.'}</p>
@@ -1250,14 +1268,15 @@ const renderPembelian = () => {
   <div class="tw">
     <div class="ttb"><div class="ttit">Riwayat Pembelian</div>
       <input class="si-inp" id="sch" placeholder="Cari faktur / supplier…" value="${S.search}" autocomplete="off"/></div>
-    ${items.length?`<table><thead><tr><th>No. Faktur</th><th>Tanggal</th><th>Supplier</th><th class="tr">Total</th><th>Status</th><th></th></tr></thead>
+    ${items.length?`<div class="tbl-scroll"><table class="rt"><thead><tr><th>No. Faktur</th><th>Tanggal</th><th>Supplier</th><th class="tr">Total</th><th>Status</th><th></th></tr></thead>
     <tbody>${items.map(p=>`<tr>
-      <td class="fm">${p.no_pembelian}</td><td>${fmtDate(p.tanggal_pembelian)}</td>
-      <td class="td">${supName(p.supplier_id)}</td>
-      <td class="tr"><strong>${fmt(p.total_pembelian)}</strong></td>
-      <td><span class="badge ${p.status==='lunas'?'bg':'bo'}">${p.status||'lunas'}</span></td>
-      <td><button class="bic" data-view-beli="${p.$id}" title="Detail">${I.eye}</button></td>
-    </tr>`).join('')}</tbody></table>
+      <td data-label="No. Faktur" class="fm">${p.no_pembelian}</td>
+      <td data-label="Tanggal">${fmtDate(p.tanggal_pembelian)}</td>
+      <td data-label="Supplier" class="td">${supName(p.supplier_id)}</td>
+      <td data-label="Total" class="tr"><strong>${fmt(p.total_pembelian)}</strong></td>
+      <td data-label="Status"><span class="badge ${p.status==='lunas'?'bg':'bo'}">${p.status||'lunas'}</span></td>
+      <td class="td-act"><button class="bic" data-view-beli="${p.$id}" title="Detail">${I.eye}</button></td>
+    </tr>`).join('')}</tbody></table></div>
     ${renderPager(filtered.length, S.data.pembelian.length)}`
     :`<div class="empty">${I.cart}<p>Belum ada transaksi pembelian.</p></div>`}
   </div>`
@@ -1274,14 +1293,15 @@ const renderPenjualan = () => {
   <div class="tw">
     <div class="ttb"><div class="ttit">Riwayat Penjualan</div>
       <input class="si-inp" id="sch" placeholder="Cari faktur…" value="${S.search}" autocomplete="off"/></div>
-    ${items.length?`<table><thead><tr><th>No. Faktur</th><th>Tanggal</th><th class="tr">Total Jual</th><th class="tr">HPP (FIFO)</th><th class="tr">Laba Kotor</th><th></th></tr></thead>
+    ${items.length?`<div class="tbl-scroll"><table class="rt"><thead><tr><th>No. Faktur</th><th>Tanggal</th><th class="tr">Total Jual</th><th class="tr">HPP (FIFO)</th><th class="tr">Laba Kotor</th><th></th></tr></thead>
     <tbody>${items.map(p=>`<tr>
-      <td class="fm">${p.no_penjualan}</td><td>${fmtDate(p.tanggal_penjualan)}</td>
-      <td class="tr">${fmt(p.total_harga_jual)}</td>
-      <td class="tr td">${fmt(p.total_harga_pokok)}</td>
-      <td class="tr"><span class="badge bg">${fmt(p.laba_kotor)}</span></td>
-      <td><button class="bic" data-view-jual="${p.$id}" title="Detail">${I.eye}</button></td>
-    </tr>`).join('')}</tbody></table>
+      <td data-label="No. Faktur" class="fm">${p.no_penjualan}</td>
+      <td data-label="Tanggal">${fmtDate(p.tanggal_penjualan)}</td>
+      <td data-label="Total Jual" class="tr">${fmt(p.total_harga_jual)}</td>
+      <td data-label="HPP (FIFO)" class="tr td">${fmt(p.total_harga_pokok)}</td>
+      <td data-label="Laba Kotor" class="tr"><span class="badge bg">${fmt(p.laba_kotor)}</span></td>
+      <td class="td-act"><button class="bic" data-view-jual="${p.$id}" title="Detail">${I.eye}</button></td>
+    </tr>`).join('')}</tbody></table></div>
     ${renderPager(filtered.length, S.data.penjualan.length)}`
     :`<div class="empty">${I.tag}<p>Belum ada transaksi penjualan.</p></div>`}
   </div>`
@@ -1299,24 +1319,24 @@ const renderKartuStok = () => {
   <div class="tw">
     <div class="ttb"><div class="ttit">Mutasi Barang</div>
       <input class="si-inp" id="sch" placeholder="Cari barang / faktur…" value="${S.search}" autocomplete="off"/></div>
-    ${items.length?`<table><thead><tr>
+    ${items.length?`<div class="tbl-scroll"><table class="rt"><thead><tr>
       <th>Tanggal</th><th>Barang</th><th>Jenis</th><th>Referensi</th>
       <th class="tr">Masuk Qty</th><th class="tr">Masuk Harga</th>
       <th class="tr">Keluar Qty</th><th class="tr">Keluar HPP</th>
       <th class="tr">Saldo Qty</th><th class="tr">Nilai Saldo</th>
     </tr></thead>
     <tbody>${items.map(k=>`<tr>
-      <td style="white-space:nowrap">${fmtDate(k.tanggal)}</td>
-      <td class="fm">${brgName(k.barang_id)}</td>
-      <td><span class="badge ${k.jenis==='masuk'?'bg':'bo'}">${k.jenis==='masuk'?'↓ Masuk':'↑ Keluar'}</span></td>
-      <td class="td" style="white-space:nowrap">${k.referensi_no||'-'}</td>
-      <td class="tr">${k.masuk_qty?`<strong>${fmtNum(k.masuk_qty)}</strong>`:'-'}</td>
-      <td class="tr">${k.masuk_harga?fmt(k.masuk_harga):'-'}</td>
-      <td class="tr">${k.keluar_qty?`<strong>${fmtNum(k.keluar_qty)}</strong>`:'-'}</td>
-      <td class="tr">${k.keluar_harga?`<span class="hpp-hint">${fmt(k.keluar_harga)}</span>`:'-'}</td>
-      <td class="tr"><strong>${fmtNum(k.saldo_qty)}</strong></td>
-      <td class="tr">${fmt(k.saldo_nilai)}</td>
-    </tr>`).join('')}</tbody></table>
+      <td data-label="Tanggal" style="white-space:nowrap">${fmtDate(k.tanggal)}</td>
+      <td data-label="Barang" class="fm">${brgName(k.barang_id)}</td>
+      <td data-label="Jenis"><span class="badge ${k.jenis==='masuk'?'bg':'bo'}">${k.jenis==='masuk'?'↓ Masuk':'↑ Keluar'}</span></td>
+      <td data-label="Referensi" class="td">${k.referensi_no||'-'}</td>
+      <td data-label="Masuk Qty" class="tr">${k.masuk_qty?`<strong>${fmtNum(k.masuk_qty)}</strong>`:'-'}</td>
+      <td data-label="Masuk Harga" class="tr">${k.masuk_harga?fmt(k.masuk_harga):'-'}</td>
+      <td data-label="Keluar Qty" class="tr">${k.keluar_qty?`<strong>${fmtNum(k.keluar_qty)}</strong>`:'-'}</td>
+      <td data-label="Keluar HPP" class="tr">${k.keluar_harga?`<span class="hpp-hint">${fmt(k.keluar_harga)}</span>`:'-'}</td>
+      <td data-label="Saldo Qty" class="tr"><strong>${fmtNum(k.saldo_qty)}</strong></td>
+      <td data-label="Nilai Saldo" class="tr">${fmt(k.saldo_nilai)}</td>
+    </tr>`).join('')}</tbody></table></div>
     ${renderPager(filtered.length, S.data.kartuStok.length)}`
     :`<div class="empty">${I.chart}<p>Belum ada mutasi stok. Lakukan transaksi pembelian untuk memulai.</p></div>`}
   </div>`
@@ -1421,22 +1441,22 @@ const renderLaporan = () => {
   <div class="tw">
     <div class="ttb"><div class="ttit">Riwayat Laporan Tersimpan</div>
       <span class="tx td">${S.data.laporan.length} periode</span></div>
-    <table><thead><tr>
+    <div class="tbl-scroll"><table class="rt"><thead><tr>
       <th>Periode</th><th>Jenis</th>
       <th class="tr">Penjualan</th><th class="tr">HPP</th>
       <th class="tr">Laba Kotor</th><th class="tr">Laba Bersih</th>
       <th class="tr">Persediaan Akhir</th><th>Dibuat</th>
     </tr></thead>
     <tbody>${S.data.laporan.map(l=>`<tr>
-      <td class="fm">${l.periode}</td>
-      <td><span class="badge ${l.jenis_laporan==='bulanan'?'bb':'bp'}">${l.jenis_laporan}</span></td>
-      <td class="tr">${fmt(l.total_penjualan)}</td>
-      <td class="tr td">${fmt(l.hpp)}</td>
-      <td class="tr">${fmt(l.laba_kotor)}</td>
-      <td class="tr"><strong class="${l.laba_bersih>=0?'ta':'ter'}">${fmt(l.laba_bersih)}</strong></td>
-      <td class="tr">${fmt(l.nilai_persediaan_akhir)}</td>
-      <td class="td" style="white-space:nowrap">${fmtDate(l.tanggal_dibuat)}</td>
-    </tr>`).join('')}</tbody></table>
+      <td data-label="Periode" class="fm">${l.periode}</td>
+      <td data-label="Jenis"><span class="badge ${l.jenis_laporan==='bulanan'?'bb':'bp'}">${l.jenis_laporan}</span></td>
+      <td data-label="Penjualan" class="tr">${fmt(l.total_penjualan)}</td>
+      <td data-label="HPP" class="tr td">${fmt(l.hpp)}</td>
+      <td data-label="Laba Kotor" class="tr">${fmt(l.laba_kotor)}</td>
+      <td data-label="Laba Bersih" class="tr"><strong class="${l.laba_bersih>=0?'ta':'ter'}">${fmt(l.laba_bersih)}</strong></td>
+      <td data-label="Persediaan Akhir" class="tr">${fmt(l.nilai_persediaan_akhir)}</td>
+      <td data-label="Dibuat" class="td">${fmtDate(l.tanggal_dibuat)}</td>
+    </tr>`).join('')}</tbody></table></div>
   </div>`
   : `
   <div class="empty" style="background:var(--w);border:1px solid var(--bl);border-radius:var(--r);padding:56px 24px">

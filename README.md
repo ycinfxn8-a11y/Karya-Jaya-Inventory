@@ -4,6 +4,14 @@
 
 Aplikasi web berbasis PWA (Progressive Web App) untuk manajemen inventaris menggunakan metode **FIFO (First In, First Out)**. Dibangun berdasarkan penelitian akademik tentang kebutuhan sistem akuntansi inventaris Peternakan Karya Jaya, menggantikan pencatatan manual menjadi sistem terkomputerisasi real-time.
 
+## 🚀 Demo
+
+| | |
+|---|---|
+| **URL** | [https://karyajaya.appwrite.network](https://karyajaya.appwrite.network) |
+| **Email** | `admin@karyajaya.co.id` |
+| **Password** | `Admin!23` |
+
 ---
 
 ## Daftar Isi

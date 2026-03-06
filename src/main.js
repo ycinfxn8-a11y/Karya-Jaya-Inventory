@@ -730,6 +730,12 @@ body{font-family:var(--fb);background:var(--off);color:var(--t);min-height:100dv
 .atg{font-size:.8rem;color:var(--t3);margin-bottom:40px;letter-spacing:.04em;text-transform:uppercase}
 .ath{font-family:var(--fd);font-size:2rem;color:var(--t);letter-spacing:-.02em;margin-bottom:6px;line-height:1.2}
 .asu{font-size:.9rem;color:var(--t3);margin-bottom:36px}
+.demo-box{margin-top:24px;padding:14px 16px;background:var(--acl);border:1.5px dashed var(--ac);border-radius:var(--rs)}
+.demo-lbl{font-size:.72rem;font-weight:700;color:var(--ac);letter-spacing:.07em;text-transform:uppercase;margin-bottom:10px}
+.demo-row{display:flex;justify-content:space-between;align-items:center;font-size:.82rem;padding:3px 0;gap:8px}
+.demo-row span{color:var(--t3);flex-shrink:0}
+.demo-row code{background:var(--w);border:1px solid var(--border);border-radius:4px;padding:2px 7px;font-size:.8rem;color:var(--t);font-family:monospace;letter-spacing:.02em}
+.demo-row a{color:var(--ac);font-size:.8rem;word-break:break-all}
 
 /* FIELDS */
 .f{margin-bottom:16px}
@@ -1006,7 +1012,7 @@ const renderLogin = () => `
     <form id="lf">
       <div class="f"><label>Email</label>
         <div class="iiw"><span class="ii">${I.email}</span>
-          <input type="email" id="le" placeholder="admin@karyajaya.com" required autocomplete="email"/></div></div>
+          <input type="email" id="le" placeholder="admin@karyajaya.co.id" required autocomplete="email"/></div></div>
       <div class="f"><label>Password</label>
         <div class="iiw"><span class="ii">${I.lock}</span>
           <input type="password" id="lp" placeholder="••••••••" required autocomplete="current-password"/></div></div>
@@ -1014,6 +1020,12 @@ const renderLogin = () => `
       <button type="submit" class="btn btn-p" ${S.loading?'disabled':''}>
         ${S.loading?'<span class="spin spin-sm"></span> Memproses…':'Masuk ke Dashboard'}</button>
     </form>
+    <div class="demo-box">
+      <div class="demo-lbl">🔑 Akun Demo</div>
+      <div class="demo-row"><span>URL</span><a href="https://karyajaya.appwrite.network" target="_blank" rel="noopener">karyajaya.appwrite.network</a></div>
+      <div class="demo-row"><span>Email</span><code>admin@karyajaya.co.id</code></div>
+      <div class="demo-row"><span>Password</span><code>Admin!23</code></div>
+    </div>
   </div></div>
 </div>`
 

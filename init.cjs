@@ -147,7 +147,7 @@ async function main() {
         false,
         0
       ),
-    "stok_awal (float, default 0)"
+    "stok_awal (float, default 0) — stok ideal/target minimum, boleh desimal"
   );
   await addAttr(
     () =>
@@ -158,7 +158,7 @@ async function main() {
         false,
         0
       ),
-    "stok_sekarang (float, default 0)"
+    "stok_sekarang (float, default 0) — diperbarui otomatis oleh engine FIFO"
   );
   await addAttr(
     () =>
@@ -287,6 +287,50 @@ async function main() {
       ),
     "email"
   );
+  await addAttr(
+    () =>
+      databases.createStringAttribute(
+        DATABASE_ID,
+        COLLECTIONS.SUPPLIER,
+        "nama_kontak",
+        100,
+        false
+      ),
+    "nama_kontak (PIC supplier)"
+  );
+  await addAttr(
+    () =>
+      databases.createStringAttribute(
+        DATABASE_ID,
+        COLLECTIONS.SUPPLIER,
+        "kota",
+        100,
+        false
+      ),
+    "kota"
+  );
+  await addAttr(
+    () =>
+      databases.createStringAttribute(
+        DATABASE_ID,
+        COLLECTIONS.SUPPLIER,
+        "keterangan",
+        255,
+        false
+      ),
+    "keterangan"
+  );
+  await addAttr(
+    () =>
+      databases.createBooleanAttribute(
+        DATABASE_ID,
+        COLLECTIONS.SUPPLIER,
+        "aktif",
+        false,
+        true
+      ),
+    "aktif (boolean, default true)"
+  );
 
   // ═══════════════════════════════════════════════════════════
   // COLLECTION 3: PELANGGAN
@@ -348,6 +392,62 @@ async function main() {
         false
       ),
     "telepon"
+  );
+  await addAttr(
+    () =>
+      databases.createStringAttribute(
+        DATABASE_ID,
+        COLLECTIONS.PELANGGAN,
+        "email",
+        100,
+        false
+      ),
+    "email"
+  );
+  await addAttr(
+    () =>
+      databases.createStringAttribute(
+        DATABASE_ID,
+        COLLECTIONS.PELANGGAN,
+        "kota",
+        100,
+        false
+      ),
+    "kota"
+  );
+  await addAttr(
+    () =>
+      databases.createStringAttribute(
+        DATABASE_ID,
+        COLLECTIONS.PELANGGAN,
+        "jenis",
+        30,
+        false,
+        "Perorangan"
+      ),
+    "jenis (Perorangan/Perusahaan/Reseller/Lainnya, default Perorangan)"
+  );
+  await addAttr(
+    () =>
+      databases.createStringAttribute(
+        DATABASE_ID,
+        COLLECTIONS.PELANGGAN,
+        "keterangan",
+        255,
+        false
+      ),
+    "keterangan"
+  );
+  await addAttr(
+    () =>
+      databases.createBooleanAttribute(
+        DATABASE_ID,
+        COLLECTIONS.PELANGGAN,
+        "aktif",
+        false,
+        true
+      ),
+    "aktif (boolean, default true)"
   );
 
   // ═══════════════════════════════════════════════════════════
@@ -482,7 +582,7 @@ async function main() {
         "jumlah_masuk",
         true
       ),
-    "jumlah_masuk (qty yang dibeli)"
+    "jumlah_masuk (float — qty yang dibeli, boleh desimal)"
   );
   await addAttr(
     () =>
@@ -514,7 +614,7 @@ async function main() {
         false,
         0
       ),
-    "sisa_stok_batch (FIFO: sisa dari batch ini, awalnya = jumlah_masuk)"
+    "sisa_stok_batch (float — FIFO: sisa dari batch ini, awalnya = jumlah_masuk)"
   );
   await addAttr(
     () =>
@@ -665,7 +765,7 @@ async function main() {
         "jumlah_keluar",
         true
       ),
-    "jumlah_keluar (qty terjual)"
+    "jumlah_keluar (float — qty terjual, boleh desimal)"
   );
   await addAttr(
     () =>
@@ -791,7 +891,7 @@ async function main() {
         false,
         0
       ),
-    "masuk_qty"
+    "masuk_qty (float)"
   );
   await addAttr(
     () =>
@@ -825,7 +925,7 @@ async function main() {
         false,
         0
       ),
-    "keluar_qty"
+    "keluar_qty (float)"
   );
   await addAttr(
     () =>
@@ -859,7 +959,7 @@ async function main() {
         false,
         0
       ),
-    "saldo_qty (stok setelah transaksi)"
+    "saldo_qty (float — stok setelah transaksi)"
   );
   await addAttr(
     () =>
@@ -993,6 +1093,39 @@ async function main() {
         0
       ),
     "nilai_persediaan_akhir (dari kartu stok FIFO)"
+  );
+  await addAttr(
+    () =>
+      databases.createFloatAttribute(
+        DATABASE_ID,
+        COLLECTIONS.LAPORAN_KEUANGAN,
+        "total_pembelian",
+        false,
+        0
+      ),
+    "total_pembelian (total nilai pembelian periode ini)"
+  );
+  await addAttr(
+    () =>
+      databases.createIntegerAttribute(
+        DATABASE_ID,
+        COLLECTIONS.LAPORAN_KEUANGAN,
+        "jumlah_transaksi_jual",
+        false,
+        0
+      ),
+    "jumlah_transaksi_jual (integer)"
+  );
+  await addAttr(
+    () =>
+      databases.createIntegerAttribute(
+        DATABASE_ID,
+        COLLECTIONS.LAPORAN_KEUANGAN,
+        "jumlah_transaksi_beli",
+        false,
+        0
+      ),
+    "jumlah_transaksi_beli (integer)"
   );
   await addAttr(
     () =>

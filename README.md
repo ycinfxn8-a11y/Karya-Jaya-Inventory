@@ -410,16 +410,21 @@ Pastikan setiap koleksi memiliki **permission** yang sesuai untuk authenticated 
 
 Di Appwrite Console → Auth → Settings, aktifkan provider **Email/Password**.
 
-### 5. Update Konfigurasi di Kode
+### 5. Konfigurasi Environment
 
-Edit `src/main.js`:
+Salin `.env.example` menjadi `.env` lalu isi nilai yang sesuai:
 
-```js
-// Baris 16-18
-const APPWRITE_ENDPOINT = 'https://cloud.appwrite.io/v1'
-const APPWRITE_PROJECT  = 'YOUR_PROJECT_ID'   // ← ganti dengan Project ID Anda
-const DB                = 'karya_jaya_db'
+```bash
+cp .env.example .env
 ```
+
+```env
+VITE_APPWRITE_ENDPOINT=https://cloud.appwrite.io/v1
+VITE_APPWRITE_PROJECT_ID=your_project_id_here
+VITE_APPWRITE_DATABASE_ID=karya_jaya_db
+```
+
+> **Catatan:** Semua variabel harus diawali `VITE_` agar bisa diakses di kode melalui `import.meta.env`. File `.env` **jangan di-commit** ke version control — tambahkan ke `.gitignore`. Gunakan `.env.example` sebagai template.
 
 ### 6. Tambahkan Web Platform
 

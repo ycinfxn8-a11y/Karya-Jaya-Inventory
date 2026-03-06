@@ -884,8 +884,9 @@ const render = () => {
            : S.page === 'reset'  ? renderReset()
            : S.page === 'forgot' ? renderForgot()
            : renderLogin()
+  // Modal lives in its own root so renderModalOnly() can update it independently
+  html += `<div id="modal-root">${S.modal ? renderModal() : ''}</div>`
   if (S.toast) html += `<div class="tst"><div class="${S.toast.type==='ok'?'tok':'terr'}">${S.toast.type==='ok'?'✓':'✕'} ${S.toast.msg}</div></div>`
-  if (S.modal) html += renderModal()
   app.innerHTML = html
   attachEvents()
 }
@@ -1457,7 +1458,7 @@ const renderModal = () => {
       <div class="dt-foot"><span class="td tx">${rows.length} item</span>
         <div class="dt-tot">Total: <strong>${fmt(h.total_pembelian)}</strong></div>
       </div></div>`:'<p class="td ts">Tidak ada detail.</p>'}
-    </div><div class="mof"><button class="btn btn-g btn-sm" id="mcls">Tutup</button></div>`)
+    </div><div class="mof"><button class="btn btn-g btn-sm" data-close-modal>Tutup</button></div>`)
   }
 
   // VIEW DETAIL PENJUALAN
@@ -1488,7 +1489,7 @@ const renderModal = () => {
       <div class="dt-foot"><span class="td tx">${rows.length} item</span>
         <div class="dt-tot">Total: <strong>${fmt(h.total_harga_jual)}</strong></div>
       </div></div>`:'<p class="td ts">Tidak ada detail.</p>'}
-    </div><div class="mof"><button class="btn btn-g btn-sm" id="mcls">Tutup</button></div>`)
+    </div><div class="mof"><button class="btn btn-g btn-sm" data-close-modal>Tutup</button></div>`)
   }
   return ''
 }
@@ -1565,6 +1566,76 @@ const liveTotJ = (i) => {
   }); const ft=document.getElementById('tot-j'); if(ft) ft.textContent=fmt(t)
 }
 
+// ─── MODAL EVENTS ─────────────────────────────────────────────
+// Dipanggil setelah renderModalOnly() dan di akhir attachEvents()
+const attachModalEvents = () => {
+  const closeModal = () => { S.modal=null; S.draft=null; renderModalOnly() }
+
+  // × header, Batal footer, Tutup footer view, overlay
+  document.getElementById('mcls')?.addEventListener('click', closeModal)
+  document.getElementById('mcan')?.addEventListener('click', closeModal)
+  document.querySelectorAll('[data-close-modal]').forEach(el=>el.addEventListener('click', closeModal))
+  document.getElementById('mov')?.addEventListener('click', e=>{
+    if(e.target===e.currentTarget) closeModal()
+  })
+
+  // ── BARANG form (dibuka dari page, tapi save-nya dalam modal) ──
+  document.getElementById('msb-brg')?.addEventListener('click',()=>{
+    const id=S.modal?.data?.$id
+    const data={kode_barang:document.getElementById('f-kb').value.trim(),nama_barang:document.getElementById('f-nb').value.trim(),
+      satuan:document.getElementById('f-sat').value.trim(),kategori:document.getElementById('f-kat').value,
+      stok_awal:parseFloat(document.getElementById('f-sa').value)||0,stok_sekarang:parseFloat(document.getElementById('f-ss').value)||0,
+      harga_jual:parseFloat(document.getElementById('f-hj').value)||0,keterangan:document.getElementById('f-ket').value.trim(),aktif:true}
+    if(!data.kode_barang||!data.nama_barang||!data.satuan){toast('Kode, nama, satuan wajib.','err');return}
+    saveBarang(data,id||null)
+  })
+
+  // ── SUPPLIER form ──
+  document.getElementById('msb-sup')?.addEventListener('click',()=>{
+    const id=S.modal?.data?.$id
+    const data={kode_supplier:document.getElementById('f-ks').value.trim(),nama_supplier:document.getElementById('f-ns').value.trim(),
+      nama_kontak:document.getElementById('f-nk').value.trim(),telepon:document.getElementById('f-tel').value.trim(),
+      email:document.getElementById('f-em').value.trim(),kota:document.getElementById('f-kot').value.trim(),
+      alamat:document.getElementById('f-alm').value.trim(),keterangan:document.getElementById('f-kets').value.trim(),aktif:true}
+    if(!data.kode_supplier||!data.nama_supplier){toast('Kode dan nama wajib.','err');return}
+    saveSupplier(data,id||null)
+  })
+
+  // ── PEMBELIAN form rows ──
+  document.getElementById('btn-add-rb')?.addEventListener('click',()=>{
+    syncB(); S.draft.rows.push({barang_id:'',jumlah:1,harga_satuan:0,subtotal:0})
+    renderModalOnly()})
+  document.querySelectorAll('.rb-b').forEach(sel=>sel.addEventListener('change',e=>{
+    const i=e.target.dataset.i; const opt=e.target.options[e.target.selectedIndex]
+    const hEl=document.querySelector(`.rb-h[data-i="${i}"]`); if(hEl&&opt.dataset.h) hEl.value=opt.dataset.h
+    liveTotB(i)}))
+  document.querySelectorAll('.rb-q,.rb-h').forEach(inp=>inp.addEventListener('input',e=>liveTotB(e.target.dataset.i)))
+  document.querySelectorAll('.rb-x').forEach(btn=>btn.addEventListener('click',e=>{
+    syncB(); S.draft.rows.splice(parseInt(e.currentTarget.dataset.i),1); renderModalOnly()}))
+  document.getElementById('msb-beli')?.addEventListener('click',()=>{syncB();savePembelian()})
+
+  // ── PENJUALAN form rows ──
+  document.getElementById('btn-add-rj')?.addEventListener('click',()=>{
+    syncJ(); S.draft.rows.push({barang_id:'',jumlah:1,harga_jual:0,subtotal_jual:0})
+    renderModalOnly()})
+  document.querySelectorAll('.rj-b').forEach(sel=>sel.addEventListener('change',e=>{
+    const i=e.target.dataset.i; const opt=e.target.options[e.target.selectedIndex]
+    const hEl=document.querySelector(`.rj-hj[data-i="${i}"]`); if(hEl&&opt.dataset.j) hEl.value=opt.dataset.j
+    liveTotJ(i)}))
+  document.querySelectorAll('.rj-q,.rj-hj').forEach(inp=>inp.addEventListener('input',e=>liveTotJ(e.target.dataset.i)))
+  document.querySelectorAll('.rj-x').forEach(btn=>btn.addEventListener('click',e=>{
+    syncJ(); S.draft.rows.splice(parseInt(e.currentTarget.dataset.i),1); renderModalOnly()}))
+  document.getElementById('msb-jual')?.addEventListener('click',()=>{syncJ();savePenjualan()})
+}
+
+// Update only the modal DOM — no shell re-render, no flicker
+const renderModalOnly = () => {
+  const root = document.getElementById('modal-root')
+  if (!root) { render(); return }
+  root.innerHTML = S.modal ? renderModal() : ''
+  attachModalEvents()
+}
+
 // ─── EVENTS ───────────────────────────────────────────────────
 const attachEvents = () => {
   // nav & sidebar
@@ -1605,70 +1676,30 @@ const attachEvents = () => {
   document.getElementById('sch')?.addEventListener('input',e=>{S.search=e.target.value;render()})
 
   // ── BARANG ──
-  document.getElementById('btn-add-brg')?.addEventListener('click',()=>{S.modal={type:'barang',data:{}};render()})
+  document.getElementById('btn-add-brg')?.addEventListener('click',()=>{S.modal={type:'barang',data:{}};renderModalOnly()})
   document.querySelectorAll('[data-edit-brg]').forEach(el=>el.addEventListener('click',()=>{
-    S.modal={type:'barang',data:S.data.barang.find(x=>x.$id===el.dataset.editBrg)};render()}))
+    S.modal={type:'barang',data:S.data.barang.find(x=>x.$id===el.dataset.editBrg)};renderModalOnly()}))
   document.querySelectorAll('[data-del-brg]').forEach(el=>el.addEventListener('click',()=>deleteBarang(el.dataset.delBrg)))
-  document.getElementById('msb-brg')?.addEventListener('click',()=>{
-    const id=S.modal?.data?.$id
-    const data={kode_barang:document.getElementById('f-kb').value.trim(),nama_barang:document.getElementById('f-nb').value.trim(),
-      satuan:document.getElementById('f-sat').value.trim(),kategori:document.getElementById('f-kat').value,
-      stok_awal:parseFloat(document.getElementById('f-sa').value)||0,stok_sekarang:parseFloat(document.getElementById('f-ss').value)||0,
-      harga_jual:parseFloat(document.getElementById('f-hj').value)||0,keterangan:document.getElementById('f-ket').value.trim(),aktif:true}
-    if(!data.kode_barang||!data.nama_barang||!data.satuan){toast('Kode, nama, satuan wajib.','err');return}
-    saveBarang(data,id||null)
-  })
 
   // ── SUPPLIER ──
-  document.getElementById('btn-add-sup')?.addEventListener('click',()=>{S.modal={type:'supplier',data:{}};render()})
+  document.getElementById('btn-add-sup')?.addEventListener('click',()=>{S.modal={type:'supplier',data:{}};renderModalOnly()})
   document.querySelectorAll('[data-edit-sup]').forEach(el=>el.addEventListener('click',()=>{
-    S.modal={type:'supplier',data:S.data.supplier.find(x=>x.$id===el.dataset.editSup)};render()}))
+    S.modal={type:'supplier',data:S.data.supplier.find(x=>x.$id===el.dataset.editSup)};renderModalOnly()}))
   document.querySelectorAll('[data-del-sup]').forEach(el=>el.addEventListener('click',()=>deleteSupplier(el.dataset.delSup)))
-  document.getElementById('msb-sup')?.addEventListener('click',()=>{
-    const id=S.modal?.data?.$id
-    const data={kode_supplier:document.getElementById('f-ks').value.trim(),nama_supplier:document.getElementById('f-ns').value.trim(),
-      nama_kontak:document.getElementById('f-nk').value.trim(),telepon:document.getElementById('f-tel').value.trim(),
-      email:document.getElementById('f-em').value.trim(),kota:document.getElementById('f-kot').value.trim(),
-      alamat:document.getElementById('f-alm').value.trim(),keterangan:document.getElementById('f-kets').value.trim(),aktif:true}
-    if(!data.kode_supplier||!data.nama_supplier){toast('Kode dan nama wajib.','err');return}
-    saveSupplier(data,id||null)
-  })
 
   // ── PEMBELIAN ──
-  document.getElementById('btn-add-beli')?.addEventListener('click',()=>{S.draft={header:{},rows:[]};S.modal={type:'beli-form'};render()})
-  document.getElementById('btn-add-rb')?.addEventListener('click',()=>{
-    syncB(); S.draft.rows.push({barang_id:'',jumlah:1,harga_satuan:0,subtotal:0})
-    S.modal={type:'beli-form'};render()})
-  document.querySelectorAll('.rb-b').forEach(sel=>sel.addEventListener('change',e=>{
-    const i=e.target.dataset.i; const opt=e.target.options[e.target.selectedIndex]
-    const hEl=document.querySelector(`.rb-h[data-i="${i}"]`); if(hEl&&opt.dataset.h) hEl.value=opt.dataset.h
-    liveTotB(i)}))
-  document.querySelectorAll('.rb-q,.rb-h').forEach(inp=>inp.addEventListener('input',e=>liveTotB(e.target.dataset.i)))
-  document.querySelectorAll('.rb-x').forEach(btn=>btn.addEventListener('click',e=>{
-    syncB(); S.draft.rows.splice(parseInt(e.currentTarget.dataset.i),1); S.modal={type:'beli-form'};render()}))
-  document.getElementById('msb-beli')?.addEventListener('click',()=>{syncB();savePembelian()})
+  document.getElementById('btn-add-beli')?.addEventListener('click',()=>{S.draft={header:{},rows:[]};S.modal={type:'beli-form'};renderModalOnly()})
   document.querySelectorAll('[data-view-beli]').forEach(el=>el.addEventListener('click',async()=>{
     const h=S.data.pembelian.find(p=>p.$id===el.dataset.viewBeli); busy(true)
     const rows=await fetchDetailBeli(h.$id); busy(false)
-    S.modal={type:'view-beli',data:{header:h,rows}};render()}))
+    S.modal={type:'view-beli',data:{header:h,rows}}; renderModalOnly()}))
 
   // ── PENJUALAN ──
-  document.getElementById('btn-add-jual')?.addEventListener('click',()=>{S.draft={header:{},rows:[]};S.modal={type:'jual-form'};render()})
-  document.getElementById('btn-add-rj')?.addEventListener('click',()=>{
-    syncJ(); S.draft.rows.push({barang_id:'',jumlah:1,harga_jual:0,subtotal_jual:0})
-    S.modal={type:'jual-form'};render()})
-  document.querySelectorAll('.rj-b').forEach(sel=>sel.addEventListener('change',e=>{
-    const i=e.target.dataset.i; const opt=e.target.options[e.target.selectedIndex]
-    const hEl=document.querySelector(`.rj-hj[data-i="${i}"]`); if(hEl&&opt.dataset.j) hEl.value=opt.dataset.j
-    liveTotJ(i)}))
-  document.querySelectorAll('.rj-q,.rj-hj').forEach(inp=>inp.addEventListener('input',e=>liveTotJ(e.target.dataset.i)))
-  document.querySelectorAll('.rj-x').forEach(btn=>btn.addEventListener('click',e=>{
-    syncJ(); S.draft.rows.splice(parseInt(e.currentTarget.dataset.i),1); S.modal={type:'jual-form'};render()}))
-  document.getElementById('msb-jual')?.addEventListener('click',()=>{syncJ();savePenjualan()})
+  document.getElementById('btn-add-jual')?.addEventListener('click',()=>{S.draft={header:{},rows:[]};S.modal={type:'jual-form'};renderModalOnly()})
   document.querySelectorAll('[data-view-jual]').forEach(el=>el.addEventListener('click',async()=>{
     const h=S.data.penjualan.find(p=>p.$id===el.dataset.viewJual); busy(true)
     const rows=await fetchDetailJual(h.$id); busy(false)
-    S.modal={type:'view-jual',data:{header:h,rows}};render()}))
+    S.modal={type:'view-jual',data:{header:h,rows}}; renderModalOnly()}))
 
   // ── LAPORAN ──
   document.getElementById('lap-tahun')?.addEventListener('change',e=>{S.laporanFilter.tahun=parseInt(e.target.value);render()})
@@ -1684,10 +1715,8 @@ const attachEvents = () => {
     render()
   }))
 
-  // modal close
-  document.getElementById('mcls')?.addEventListener('click',()=>{S.modal=null;S.draft=null;render()})
-  document.getElementById('mcan')?.addEventListener('click',()=>{S.modal=null;S.draft=null;render()})
-  document.getElementById('mov')?.addEventListener('click',e=>{if(e.target===e.currentTarget){S.modal=null;S.draft=null;render()}})
+  // modal close (dari shell — untuk modal yang dibuka via render() penuh)
+  attachModalEvents()
 }
 
 // ─── PWA ─────────────────────────────────────────────────────

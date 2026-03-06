@@ -62,6 +62,7 @@ const go = (page) => {
     dashboard : loadDashboard,
     barang    : loadBarang,
     supplier  : loadSupplier,
+    pelanggan : loadPelanggan,
     pembelian : loadPembelian,
     penjualan : loadPenjualan,
     stok      : loadKartuStok,
@@ -167,6 +168,14 @@ const loadSupplier = async () => {
     const r = await db.listDocuments(DB, C.SUPPLIER, [Query.orderAsc('nama_supplier'), Query.limit(200)])
     S.data.supplier = r.documents; render()
   } catch { toast('Gagal memuat supplier.','err') } finally { busy(false) }
+}
+
+const loadPelanggan = async () => {
+  busy(true)
+  try {
+    const r = await db.listDocuments(DB, C.PELANGGAN, [Query.orderAsc('nama_pelanggan'), Query.limit(200)])
+    S.data.pelanggan = r.documents; render()
+  } catch { toast('Gagal memuat pelanggan.','err') } finally { busy(false) }
 }
 
 const loadPembelian = async () => {
@@ -585,6 +594,22 @@ const deleteSupplier = async (id) => {
   catch(e) { toast(e.message||'Gagal.','err') } finally { busy(false) }
 }
 
+const savePelanggan = async (data, id=null) => {
+  busy(true)
+  try {
+    if (id) await db.updateDocument(DB, C.PELANGGAN, id, data)
+    else    await db.createDocument(DB, C.PELANGGAN, ID.unique(), data)
+    toast(id ? 'Pelanggan diperbarui.' : 'Pelanggan ditambahkan.')
+    S.modal = null; loadPelanggan()
+  } catch(e) { toast(e.message||'Gagal menyimpan.','err') } finally { busy(false) }
+}
+const deletePelanggan = async (id) => {
+  if (!confirm('Hapus pelanggan ini?')) return
+  busy(true)
+  try { await db.deleteDocument(DB, C.PELANGGAN, id); toast('Pelanggan dihapus.'); loadPelanggan() }
+  catch(e) { toast(e.message||'Gagal.','err') } finally { busy(false) }
+}
+
 // ─── CRUD: BARANG ─────────────────────────────────────────────
 const saveBarang = async (data, id=null) => {
   busy(true)
@@ -863,17 +888,19 @@ const I = {
   eye   :`<svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
   gen   :`<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`,
   dl    :`<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+  users :`<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
 }
 
 // ─── NAV ─────────────────────────────────────────────────────
 const NAV = [
-  { page:'dashboard', label:'Dashboard',       icon:'home',  sec:'Utama' },
-  { page:'barang',    label:'Data Barang',      icon:'box',   sec:'Master Data' },
-  { page:'supplier',  label:'Master Supplier',  icon:'truck', sec:'Master Data' },
-  { page:'pembelian', label:'Pembelian',         icon:'cart',  sec:'Transaksi' },
-  { page:'penjualan', label:'Penjualan',         icon:'tag',   sec:'Transaksi' },
-  { page:'stok',      label:'Kartu Stok FIFO',  icon:'chart', sec:'Laporan' },
-  { page:'laporan',   label:'Laporan Keuangan', icon:'file',  sec:'Laporan' },
+  { page:'dashboard', label:'Dashboard',        icon:'home',  sec:'Utama' },
+  { page:'barang',    label:'Data Barang',       icon:'box',   sec:'Master Data' },
+  { page:'supplier',  label:'Master Supplier',   icon:'truck', sec:'Master Data' },
+  { page:'pelanggan', label:'Master Pelanggan',  icon:'users', sec:'Master Data' },
+  { page:'pembelian', label:'Pembelian',          icon:'cart',  sec:'Transaksi' },
+  { page:'penjualan', label:'Penjualan',          icon:'tag',   sec:'Transaksi' },
+  { page:'stok',      label:'Kartu Stok FIFO',   icon:'chart', sec:'Laporan' },
+  { page:'laporan',   label:'Laporan Keuangan',  icon:'file',  sec:'Laporan' },
 ]
 
 // ─── MAIN RENDER ─────────────────────────────────────────────
@@ -1019,6 +1046,7 @@ const renderPage = () => ({
   dashboard : renderDashboard,
   barang    : renderBarang,
   supplier  : renderSupplier,
+  pelanggan : renderPelanggan,
   pembelian : renderPembelian,
   penjualan : renderPenjualan,
   stok      : renderKartuStok,
@@ -1107,6 +1135,51 @@ const renderSupplier = () => {
         <button class="bic" data-del-sup="${s.$id}" style="color:var(--er)">${I.trash}</button>
       </div></td></tr>`).join('')}</tbody></table>`
     :`<div class="empty">${I.truck}<p>${q?'Tidak ada hasil.':'Belum ada data supplier.'}</p></div>`}
+  </div>`
+}
+
+// ─── PELANGGAN LIST ───────────────────────────────────────────
+const renderPelanggan = () => {
+  const q = S.search.toLowerCase()
+  const items = S.data.pelanggan.filter(p =>
+    p.nama_pelanggan?.toLowerCase().includes(q) ||
+    p.kode_pelanggan?.toLowerCase().includes(q) ||
+    p.telepon?.toLowerCase().includes(q) ||
+    p.kota?.toLowerCase().includes(q))
+  return `
+  <div class="ph"><div><h1 class="ptit">Master Pelanggan</h1><p class="psub">${S.data.pelanggan.length} pelanggan</p></div>
+    <button class="btn btn-p btn-sm" id="btn-add-pel">${I.plus} Tambah Pelanggan</button></div>
+  <div class="tw">
+    <div class="ttb"><div class="ttit">Daftar Pelanggan</div>
+      <input class="si-inp" id="sch" placeholder="Cari nama, kode, kota…" value="${S.search}"/></div>
+    ${items.length ? `<table><thead><tr>
+      <th>Kode</th><th>Nama Pelanggan</th><th>Telepon</th><th>Kota</th>
+      <th class="tr">Total Transaksi</th><th>Status</th><th></th>
+    </tr></thead>
+    <tbody>${items.map(p => {
+      const totalBeli = S.data.penjualan
+        .filter(j => j.pelanggan_id === p.$id)
+        .reduce((s, j) => s + (j.total_harga_jual||0), 0)
+      return `<tr>
+        <td><span class="badge bb">${p.kode_pelanggan||'-'}</span></td>
+        <td>
+          <div class="fm">${p.nama_pelanggan}</div>
+          ${p.email ? `<div class="tx td">${p.email}</div>` : ''}
+        </td>
+        <td>${p.telepon||'-'}</td>
+        <td class="td">${p.kota||'-'}</td>
+        <td class="tr">${totalBeli ? fmt(totalBeli) : '<span class="td tx">-</span>'}</td>
+        <td><span class="badge ${p.aktif!==false?'bg':'br'}">${p.aktif!==false?'Aktif':'Nonaktif'}</span></td>
+        <td><div class="tda">
+          <button class="bic" data-edit-pel="${p.$id}">${I.edit}</button>
+          <button class="bic" data-del-pel="${p.$id}" style="color:var(--er)">${I.trash}</button>
+        </div></td>
+      </tr>`}).join('')}
+    </tbody></table>`
+    : `<div class="empty">${I.users}
+       <p>${q ? 'Tidak ada hasil pencarian.' : 'Belum ada data pelanggan.'}</p>
+       ${!q ? `<button class="btn btn-p btn-sm" id="btn-add-pel2" style="margin-top:12px">${I.plus} Tambah Pelanggan Pertama</button>` : ''}
+       </div>`}
   </div>`
 }
 
@@ -1351,6 +1424,24 @@ const renderModal = () => {
       <div class="f full"><label>Alamat</label><input id="f-alm" value="${s.alamat||''}" placeholder="Jl. Raya No. 1…"/></div>
       <div class="f full"><label>Keterangan</label><input id="f-kets" value="${s.keterangan||''}" placeholder="Opsional"/></div>
     </div></div>${foot('msb-sup',s.$id?'Simpan Perubahan':'Tambah Supplier')}`)
+  }
+
+  // PELANGGAN FORM
+  if (m.type==='pelanggan') {
+    const p=m.data||{}
+    return wrap('',`${head(p.$id?'Edit Pelanggan':'Tambah Pelanggan')}
+    <div class="mob"><div class="fg">
+      <div class="f"><label>Kode Pelanggan *</label><input id="f-kp" value="${p.kode_pelanggan||''}" placeholder="PEL-001"/></div>
+      <div class="f"><label>Nama Pelanggan *</label><input id="f-np" value="${p.nama_pelanggan||''}" placeholder="Budi Santoso"/></div>
+      <div class="f"><label>Telepon</label><input id="f-telp" value="${p.telepon||''}" placeholder="08123456789"/></div>
+      <div class="f"><label>Email</label><input type="email" id="f-emp" value="${p.email||''}" placeholder="pelanggan@email.com"/></div>
+      <div class="f"><label>Kota</label><input id="f-kotp" value="${p.kota||''}" placeholder="Semarang"/></div>
+      <div class="f"><label>Jenis</label><select id="f-jenp">
+        ${['Perorangan','Perusahaan','Reseller','Lainnya'].map(j=>`<option ${(p.jenis||'Perorangan')===j?'selected':''} value="${j}">${j}</option>`).join('')}
+      </select></div>
+      <div class="f full"><label>Alamat</label><input id="f-almp" value="${p.alamat||''}" placeholder="Jl. Raya No. 1…"/></div>
+      <div class="f full"><label>Keterangan</label><input id="f-ketp" value="${p.keterangan||''}" placeholder="Opsional"/></div>
+    </div></div>${foot('msb-pel',p.$id?'Simpan Perubahan':'Tambah Pelanggan')}`)
   }
 
   // PEMBELIAN FORM (master-detail)
@@ -1601,6 +1692,24 @@ const attachModalEvents = () => {
     saveSupplier(data,id||null)
   })
 
+  // ── PELANGGAN form ──
+  document.getElementById('msb-pel')?.addEventListener('click',()=>{
+    const id=S.modal?.data?.$id
+    const data={
+      kode_pelanggan : document.getElementById('f-kp').value.trim(),
+      nama_pelanggan : document.getElementById('f-np').value.trim(),
+      telepon        : document.getElementById('f-telp').value.trim(),
+      email          : document.getElementById('f-emp').value.trim(),
+      kota           : document.getElementById('f-kotp').value.trim(),
+      jenis          : document.getElementById('f-jenp').value,
+      alamat         : document.getElementById('f-almp').value.trim(),
+      keterangan     : document.getElementById('f-ketp').value.trim(),
+      aktif          : true,
+    }
+    if(!data.kode_pelanggan||!data.nama_pelanggan){toast('Kode dan nama wajib.','err');return}
+    savePelanggan(data,id||null)
+  })
+
   // ── PEMBELIAN form rows ──
   document.getElementById('btn-add-rb')?.addEventListener('click',()=>{
     syncB(); S.draft.rows.push({barang_id:'',jumlah:1,harga_satuan:0,subtotal:0})
@@ -1686,6 +1795,13 @@ const attachEvents = () => {
   document.querySelectorAll('[data-edit-sup]').forEach(el=>el.addEventListener('click',()=>{
     S.modal={type:'supplier',data:S.data.supplier.find(x=>x.$id===el.dataset.editSup)};renderModalOnly()}))
   document.querySelectorAll('[data-del-sup]').forEach(el=>el.addEventListener('click',()=>deleteSupplier(el.dataset.delSup)))
+
+  // ── PELANGGAN ──
+  document.getElementById('btn-add-pel')?.addEventListener('click',()=>{S.modal={type:'pelanggan',data:{}};renderModalOnly()})
+  document.getElementById('btn-add-pel2')?.addEventListener('click',()=>{S.modal={type:'pelanggan',data:{}};renderModalOnly()})
+  document.querySelectorAll('[data-edit-pel]').forEach(el=>el.addEventListener('click',()=>{
+    S.modal={type:'pelanggan',data:S.data.pelanggan.find(x=>x.$id===el.dataset.editPel)};renderModalOnly()}))
+  document.querySelectorAll('[data-del-pel]').forEach(el=>el.addEventListener('click',()=>deletePelanggan(el.dataset.delPel)))
 
   // ── PEMBELIAN ──
   document.getElementById('btn-add-beli')?.addEventListener('click',()=>{S.draft={header:{},rows:[]};S.modal={type:'beli-form'};renderModalOnly()})

@@ -42,8 +42,10 @@ let S = {
   sidebar : false,
   search  : '',
   modal   : null,
-  draft   : null,   // { header:{}, rows:[] }
-  resetParams : null,  // { userId, secret } — diisi dari URL saat boot
+  draft   : null,
+  resetParams : null,
+  pg      : 1,          // halaman aktif (reset tiap ganti page/search)
+  perPage : 12,         // baris per halaman
   laporanFilter : { tahun: new Date().getFullYear(), bulan: '' },
   data: {
     barang:[], supplier:[], pelanggan:[],
@@ -55,7 +57,7 @@ let S = {
 
 // ─── ROUTER ──────────────────────────────────────────────────
 const go = (page) => {
-  S.page = page; S.sidebar = false; S.search = ''
+  S.page = page; S.sidebar = false; S.search = ''; S.pg = 1
   S.modal = null; S.draft = null
   render()
   ;({
@@ -641,6 +643,48 @@ const supName  = id => S.data.supplier.find(s=>s.$id===id)?.nama_supplier || '-'
 const ri = n => Math.round((Number(n) || 0) * 100) / 100 // const ri = n => Math.round(Number(n) || 0)
 const rf = n => Math.round((Number(n) || 0) * 100) / 100
 
+// ─── DEBOUNCE ────────────────────────────────────────────────
+const debounce = (fn, ms = 280) => {
+  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms) }
+}
+
+// ─── PAGINATION ──────────────────────────────────────────────
+const PER_PAGE_OPTS = [12, 24, 36, 48]
+
+// Slice filtered items to current page
+const paginate = (items) => {
+  const start = (S.pg - 1) * S.perPage
+  return items.slice(start, start + S.perPage)
+}
+
+// Render bottom pagination bar
+const renderPager = (totalFiltered, totalAll) => {
+  const pages = Math.max(1, Math.ceil(totalFiltered / S.perPage))
+  if (pages === 1 && totalFiltered === totalAll && totalFiltered <= S.perPage) return ''
+  const cur = Math.min(S.pg, pages)
+
+  // page buttons: always show first, last, cur-1, cur, cur+1
+  const shown = new Set([1, pages, cur - 1, cur, cur + 1].filter(p => p >= 1 && p <= pages))
+  const btns = []; let prev = 0
+  for (const p of [...shown].sort((a,b)=>a-b)) {
+    if (p - prev > 1) btns.push(`<span class="pg-gap">…</span>`)
+    btns.push(`<button class="pg-btn${p===cur?' pg-on':''}" data-pg="${p}">${p}</button>`)
+    prev = p
+  }
+
+  return `<div class="pager">
+    <div class="pg-info">${totalFiltered} dari ${totalAll} • halaman ${cur}/${pages}</div>
+    <div class="pg-nav">
+      <button class="pg-btn" data-pg="${cur-1}" ${cur<=1?'disabled':''}>‹</button>
+      ${btns.join('')}
+      <button class="pg-btn" data-pg="${cur+1}" ${cur>=pages?'disabled':''}>›</button>
+    </div>
+    <div class="pg-size">
+      Baris: ${PER_PAGE_OPTS.map(n=>`<button class="pg-btn${n===S.perPage?' pg-on':''}" data-pp="${n}">${n}</button>`).join('')}
+    </div>
+  </div>`
+}
+
 const BULAN = ['Januari','Februari','Maret','April','Mei','Juni',
                'Juli','Agustus','September','Oktober','November','Desember']
 
@@ -780,6 +824,16 @@ tr:hover td{background:var(--off)}
 .empty svg{margin-bottom:12px;opacity:.35}.empty p{font-size:.875rem}
 .stk-bar{height:3px;background:var(--border);border-radius:2px;overflow:hidden;margin-top:4px}
 .stk-fill{height:100%;border-radius:2px}
+.pager{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 16px;border-top:1px solid var(--bl);font-size:.8rem;color:var(--t3)}
+.pg-nav{display:flex;align-items:center;gap:3px}
+.pg-size{display:flex;align-items:center;gap:4px}
+.pg-size::before{content:'Baris:';color:var(--t3);font-size:.78rem;margin-right:2px}
+.pg-btn{min-width:30px;height:30px;padding:0 7px;border-radius:6px;border:1.5px solid var(--border);background:var(--w);color:var(--t2);font-size:.8rem;font-family:var(--fb);cursor:pointer;transition:all var(--tr)}
+.pg-btn:hover:not(:disabled){border-color:var(--ac);color:var(--ac);background:var(--acl)}
+.pg-btn:disabled{opacity:.35;cursor:default}
+.pg-btn.pg-on{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+.pg-gap{padding:0 4px;color:var(--t3);line-height:30px}
+.pg-info{color:var(--t3);font-size:.78rem}
 
 /* MODAL */
 .mov{position:fixed;inset:0;background:rgba(0,0,0,.3);backdrop-filter:blur(4px);z-index:500;display:flex;align-items:center;justify-content:center;padding:18px;animation:fi .15s ease}
@@ -1088,13 +1142,14 @@ const renderDashboard = () => {
 // ─── BARANG ───────────────────────────────────────────────────
 const renderBarang = () => {
   const q = S.search.toLowerCase()
-  const items = S.data.barang.filter(b=>b.nama_barang?.toLowerCase().includes(q)||b.kode_barang?.toLowerCase().includes(q))
+  const filtered = S.data.barang.filter(b=>b.nama_barang?.toLowerCase().includes(q)||b.kode_barang?.toLowerCase().includes(q))
+  const items = paginate(filtered)
   return `
   <div class="ph"><div><h1 class="ptit">Data Barang</h1><p class="psub">${S.data.barang.length} item</p></div>
     <button class="btn btn-p btn-sm" id="btn-add-brg">${I.plus} Tambah Barang</button></div>
   <div class="tw">
     <div class="ttb"><div class="ttit">Daftar Barang</div>
-      <input class="si-inp" id="sch" placeholder="Cari…" value="${S.search}"/></div>
+      <input class="si-inp" id="sch" placeholder="Cari nama / kode…" value="${S.search}" autocomplete="off"/></div>
     ${items.length?`<table><thead><tr><th>Kode</th><th>Nama</th><th>Kategori</th><th>Satuan</th><th class="tr">Stok</th><th class="tr">Harga Jual</th><th>Status</th><th></th></tr></thead>
     <tbody>${items.map(b=>{
       const pct=Math.min(100,(b.stok_sekarang/(b.stok_awal||b.stok_sekarang||1))*100)
@@ -1109,7 +1164,8 @@ const renderBarang = () => {
         <td><div class="tda">
           <button class="bic" data-edit-brg="${b.$id}">${I.edit}</button>
           <button class="bic" data-del-brg="${b.$id}" style="color:var(--er)">${I.trash}</button>
-        </div></td></tr>`}).join('')}</tbody></table>`
+        </div></td></tr>`}).join('')}</tbody></table>
+    ${renderPager(filtered.length, S.data.barang.length)}`
     :`<div class="empty">${I.box}<p>${q?'Tidak ada hasil.':'Belum ada data barang.'}</p></div>`}
   </div>`
 }
@@ -1117,13 +1173,14 @@ const renderBarang = () => {
 // ─── SUPPLIER ────────────────────────────────────────────────
 const renderSupplier = () => {
   const q = S.search.toLowerCase()
-  const items = S.data.supplier.filter(s=>s.nama_supplier?.toLowerCase().includes(q)||s.kode_supplier?.toLowerCase().includes(q)||s.kota?.toLowerCase().includes(q))
+  const filtered = S.data.supplier.filter(s=>s.nama_supplier?.toLowerCase().includes(q)||s.kode_supplier?.toLowerCase().includes(q)||s.kota?.toLowerCase().includes(q))
+  const items = paginate(filtered)
   return `
   <div class="ph"><div><h1 class="ptit">Master Supplier</h1><p class="psub">${S.data.supplier.length} supplier</p></div>
     <button class="btn btn-p btn-sm" id="btn-add-sup">${I.plus} Tambah Supplier</button></div>
   <div class="tw">
     <div class="ttb"><div class="ttit">Daftar Supplier</div>
-      <input class="si-inp" id="sch" placeholder="Cari…" value="${S.search}"/></div>
+      <input class="si-inp" id="sch" placeholder="Cari nama, kode, kota…" value="${S.search}" autocomplete="off"/></div>
     ${items.length?`<table><thead><tr><th>Kode</th><th>Nama Supplier</th><th>Kontak</th><th>Telepon</th><th>Kota</th><th>Status</th><th></th></tr></thead>
     <tbody>${items.map(s=>`<tr>
       <td><span class="badge bb">${s.kode_supplier}</span></td>
@@ -1133,7 +1190,8 @@ const renderSupplier = () => {
       <td><div class="tda">
         <button class="bic" data-edit-sup="${s.$id}">${I.edit}</button>
         <button class="bic" data-del-sup="${s.$id}" style="color:var(--er)">${I.trash}</button>
-      </div></td></tr>`).join('')}</tbody></table>`
+      </div></td></tr>`).join('')}</tbody></table>
+    ${renderPager(filtered.length, S.data.supplier.length)}`
     :`<div class="empty">${I.truck}<p>${q?'Tidak ada hasil.':'Belum ada data supplier.'}</p></div>`}
   </div>`
 }
@@ -1141,17 +1199,18 @@ const renderSupplier = () => {
 // ─── PELANGGAN LIST ───────────────────────────────────────────
 const renderPelanggan = () => {
   const q = S.search.toLowerCase()
-  const items = S.data.pelanggan.filter(p =>
+  const filtered = S.data.pelanggan.filter(p =>
     p.nama_pelanggan?.toLowerCase().includes(q) ||
     p.kode_pelanggan?.toLowerCase().includes(q) ||
     p.telepon?.toLowerCase().includes(q) ||
     p.kota?.toLowerCase().includes(q))
+  const items = paginate(filtered)
   return `
   <div class="ph"><div><h1 class="ptit">Master Pelanggan</h1><p class="psub">${S.data.pelanggan.length} pelanggan</p></div>
     <button class="btn btn-p btn-sm" id="btn-add-pel">${I.plus} Tambah Pelanggan</button></div>
   <div class="tw">
     <div class="ttb"><div class="ttit">Daftar Pelanggan</div>
-      <input class="si-inp" id="sch" placeholder="Cari nama, kode, kota…" value="${S.search}"/></div>
+      <input class="si-inp" id="sch" placeholder="Cari nama, kode, kota…" value="${S.search}" autocomplete="off"/></div>
     ${items.length ? `<table><thead><tr>
       <th>Kode</th><th>Nama Pelanggan</th><th>Telepon</th><th>Kota</th>
       <th class="tr">Total Transaksi</th><th>Status</th><th></th>
@@ -1162,23 +1221,20 @@ const renderPelanggan = () => {
         .reduce((s, j) => s + (j.total_harga_jual||0), 0)
       return `<tr>
         <td><span class="badge bb">${p.kode_pelanggan||'-'}</span></td>
-        <td>
-          <div class="fm">${p.nama_pelanggan}</div>
-          ${p.email ? `<div class="tx td">${p.email}</div>` : ''}
-        </td>
-        <td>${p.telepon||'-'}</td>
-        <td class="td">${p.kota||'-'}</td>
-        <td class="tr">${totalBeli ? fmt(totalBeli) : '<span class="td tx">-</span>'}</td>
+        <td><div class="fm">${p.nama_pelanggan}</div>${p.email?`<div class="tx td">${p.email}</div>`:''}</td>
+        <td>${p.telepon||'-'}</td><td class="td">${p.kota||'-'}</td>
+        <td class="tr">${totalBeli?fmt(totalBeli):'<span class="td tx">-</span>'}</td>
         <td><span class="badge ${p.aktif!==false?'bg':'br'}">${p.aktif!==false?'Aktif':'Nonaktif'}</span></td>
         <td><div class="tda">
           <button class="bic" data-edit-pel="${p.$id}">${I.edit}</button>
           <button class="bic" data-del-pel="${p.$id}" style="color:var(--er)">${I.trash}</button>
         </div></td>
       </tr>`}).join('')}
-    </tbody></table>`
+    </tbody></table>
+    ${renderPager(filtered.length, S.data.pelanggan.length)}`
     : `<div class="empty">${I.users}
-       <p>${q ? 'Tidak ada hasil pencarian.' : 'Belum ada data pelanggan.'}</p>
-       ${!q ? `<button class="btn btn-p btn-sm" id="btn-add-pel2" style="margin-top:12px">${I.plus} Tambah Pelanggan Pertama</button>` : ''}
+       <p>${q?'Tidak ada hasil pencarian.':'Belum ada data pelanggan.'}</p>
+       ${!q?`<button class="btn btn-p btn-sm" id="btn-add-pel2" style="margin-top:12px">${I.plus} Tambah Pelanggan Pertama</button>`:''}
        </div>`}
   </div>`
 }
@@ -1186,13 +1242,14 @@ const renderPelanggan = () => {
 // ─── PEMBELIAN LIST ───────────────────────────────────────────
 const renderPembelian = () => {
   const q = S.search.toLowerCase()
-  const items = S.data.pembelian.filter(p=>p.no_pembelian?.toLowerCase().includes(q))
+  const filtered = S.data.pembelian.filter(p=>p.no_pembelian?.toLowerCase().includes(q)||supName(p.supplier_id).toLowerCase().includes(q))
+  const items = paginate(filtered)
   return `
   <div class="ph"><div><h1 class="ptit">Transaksi Pembelian</h1><p class="psub">${S.data.pembelian.length} transaksi</p></div>
     <button class="btn btn-p btn-sm" id="btn-add-beli">${I.plus} Catat Pembelian</button></div>
   <div class="tw">
     <div class="ttb"><div class="ttit">Riwayat Pembelian</div>
-      <input class="si-inp" id="sch" placeholder="Cari faktur…" value="${S.search}"/></div>
+      <input class="si-inp" id="sch" placeholder="Cari faktur / supplier…" value="${S.search}" autocomplete="off"/></div>
     ${items.length?`<table><thead><tr><th>No. Faktur</th><th>Tanggal</th><th>Supplier</th><th class="tr">Total</th><th>Status</th><th></th></tr></thead>
     <tbody>${items.map(p=>`<tr>
       <td class="fm">${p.no_pembelian}</td><td>${fmtDate(p.tanggal_pembelian)}</td>
@@ -1200,7 +1257,8 @@ const renderPembelian = () => {
       <td class="tr"><strong>${fmt(p.total_pembelian)}</strong></td>
       <td><span class="badge ${p.status==='lunas'?'bg':'bo'}">${p.status||'lunas'}</span></td>
       <td><button class="bic" data-view-beli="${p.$id}" title="Detail">${I.eye}</button></td>
-    </tr>`).join('')}</tbody></table>`
+    </tr>`).join('')}</tbody></table>
+    ${renderPager(filtered.length, S.data.pembelian.length)}`
     :`<div class="empty">${I.cart}<p>Belum ada transaksi pembelian.</p></div>`}
   </div>`
 }
@@ -1208,13 +1266,14 @@ const renderPembelian = () => {
 // ─── PENJUALAN LIST ───────────────────────────────────────────
 const renderPenjualan = () => {
   const q = S.search.toLowerCase()
-  const items = S.data.penjualan.filter(p=>p.no_penjualan?.toLowerCase().includes(q))
+  const filtered = S.data.penjualan.filter(p=>p.no_penjualan?.toLowerCase().includes(q))
+  const items = paginate(filtered)
   return `
   <div class="ph"><div><h1 class="ptit">Transaksi Penjualan</h1><p class="psub">${S.data.penjualan.length} transaksi</p></div>
     <button class="btn btn-p btn-sm" id="btn-add-jual">${I.plus} Catat Penjualan</button></div>
   <div class="tw">
     <div class="ttb"><div class="ttit">Riwayat Penjualan</div>
-      <input class="si-inp" id="sch" placeholder="Cari faktur…" value="${S.search}"/></div>
+      <input class="si-inp" id="sch" placeholder="Cari faktur…" value="${S.search}" autocomplete="off"/></div>
     ${items.length?`<table><thead><tr><th>No. Faktur</th><th>Tanggal</th><th class="tr">Total Jual</th><th class="tr">HPP (FIFO)</th><th class="tr">Laba Kotor</th><th></th></tr></thead>
     <tbody>${items.map(p=>`<tr>
       <td class="fm">${p.no_penjualan}</td><td>${fmtDate(p.tanggal_penjualan)}</td>
@@ -1222,7 +1281,8 @@ const renderPenjualan = () => {
       <td class="tr td">${fmt(p.total_harga_pokok)}</td>
       <td class="tr"><span class="badge bg">${fmt(p.laba_kotor)}</span></td>
       <td><button class="bic" data-view-jual="${p.$id}" title="Detail">${I.eye}</button></td>
-    </tr>`).join('')}</tbody></table>`
+    </tr>`).join('')}</tbody></table>
+    ${renderPager(filtered.length, S.data.penjualan.length)}`
     :`<div class="empty">${I.tag}<p>Belum ada transaksi penjualan.</p></div>`}
   </div>`
 }
@@ -1230,14 +1290,15 @@ const renderPenjualan = () => {
 // ─── KARTU STOK ───────────────────────────────────────────────
 const renderKartuStok = () => {
   const q = S.search.toLowerCase()
-  const items = S.data.kartuStok.filter(k=>
+  const filtered = S.data.kartuStok.filter(k=>
     brgName(k.barang_id).toLowerCase().includes(q)||k.referensi_no?.toLowerCase().includes(q))
+  const items = paginate(filtered)
   return `
   <div class="ph"><div><h1 class="ptit">Kartu Stok FIFO</h1>
     <p class="psub">Mutasi persediaan perpetual — HPP otomatis per batch</p></div></div>
   <div class="tw">
     <div class="ttb"><div class="ttit">Mutasi Barang</div>
-      <input class="si-inp" id="sch" placeholder="Cari barang / faktur…" value="${S.search}"/></div>
+      <input class="si-inp" id="sch" placeholder="Cari barang / faktur…" value="${S.search}" autocomplete="off"/></div>
     ${items.length?`<table><thead><tr>
       <th>Tanggal</th><th>Barang</th><th>Jenis</th><th>Referensi</th>
       <th class="tr">Masuk Qty</th><th class="tr">Masuk Harga</th>
@@ -1255,7 +1316,8 @@ const renderKartuStok = () => {
       <td class="tr">${k.keluar_harga?`<span class="hpp-hint">${fmt(k.keluar_harga)}</span>`:'-'}</td>
       <td class="tr"><strong>${fmtNum(k.saldo_qty)}</strong></td>
       <td class="tr">${fmt(k.saldo_nilai)}</td>
-    </tr>`).join('')}</tbody></table>`
+    </tr>`).join('')}</tbody></table>
+    ${renderPager(filtered.length, S.data.kartuStok.length)}`
     :`<div class="empty">${I.chart}<p>Belum ada mutasi stok. Lakukan transaksi pembelian untuk memulai.</p></div>`}
   </div>`
 }
@@ -1782,7 +1844,17 @@ const attachEvents = () => {
   rp2?.addEventListener('input', checkMatch)
 
   // search
-  document.getElementById('sch')?.addEventListener('input',e=>{S.search=e.target.value;render()})
+  // search — debounce 280ms, reset ke halaman 1
+  const doSearch = debounce(val => { S.search = val; S.pg = 1; render() })
+  document.getElementById('sch')?.addEventListener('input', e => doSearch(e.target.value))
+
+  // pagination — page jump dan per-page selector
+  document.querySelectorAll('[data-pg]').forEach(el => el.addEventListener('click', () => {
+    const p = parseInt(el.dataset.pg); if (!isNaN(p) && p >= 1) { S.pg = p; render() }
+  }))
+  document.querySelectorAll('[data-pp]').forEach(el => el.addEventListener('click', () => {
+    S.perPage = parseInt(el.dataset.pp); S.pg = 1; render()
+  }))
 
   // ── BARANG ──
   document.getElementById('btn-add-brg')?.addEventListener('click',()=>{S.modal={type:'barang',data:{}};renderModalOnly()})

@@ -273,12 +273,15 @@ const getSaldoTerakhir = async (barangId) => {
       Query.limit(1),
     ])
     if (r.documents.length) {
-      return { qty: r.documents[0].saldo_qty, nilai: r.documents[0].saldo_nilai }
+      return {
+        qty  : ri(r.documents[0].saldo_qty),
+        nilai: rf(r.documents[0].saldo_nilai),
+      }
     }
   } catch {}
   // fallback ke field barang
   const b = S.data.barang.find(x => x.$id === barangId)
-  return { qty: b?.stok_sekarang || 0, nilai: 0 }
+  return { qty: ri(b?.stok_sekarang || 0), nilai: 0 }
 }
 
 // ─── SAVE PEMBELIAN ───────────────────────────────────────────
@@ -296,7 +299,7 @@ const savePembelian = async () => {
   busy(true)
   try {
     const tgl     = new Date(d.header.tanggal_pembelian).toISOString()
-    const total   = d.rows.reduce((s, r) => s + r.subtotal, 0)
+    const total   = rf(d.rows.reduce((s, r) => s + rf(ri(r.jumlah) * rf(r.harga_satuan)), 0))
 
     // 1. Simpan header pembelian
     const header = await db.createDocument(DB, C.PEMBELIAN, ID.unique(), {
@@ -310,9 +313,9 @@ const savePembelian = async () => {
 
     // 2. Proses per baris secara berurutan (bukan Promise.all agar saldo berjalan benar)
     for (const row of d.rows) {
-      const jumlah   = row.jumlah
-      const harga    = row.harga_satuan
-      const subtotal = jumlah * harga
+      const jumlah   = ri(row.jumlah)
+      const harga    = rf(row.harga_satuan)
+      const subtotal = rf(jumlah * harga)
 
       // 2a. Simpan detail_pembelian (batch FIFO baru)
       await db.createDocument(DB, C.DETAIL_PEMBELIAN, ID.unique(), {
@@ -327,8 +330,8 @@ const savePembelian = async () => {
 
       // 2b. Baca saldo kartu stok terakhir
       const saldo = await getSaldoTerakhir(row.barang_id)
-      const newQty   = saldo.qty + jumlah
-      const newNilai = saldo.nilai + subtotal
+      const newQty   = ri(saldo.qty + jumlah)
+      const newNilai = rf(saldo.nilai + subtotal)
 
       // 2c. Tulis baris kartu stok (MASUK)
       await db.createDocument(DB, C.KARTU_STOK, ID.unique(), {
@@ -350,7 +353,7 @@ const savePembelian = async () => {
       // 2d. Update stok barang
       const barang = S.data.barang.find(b => b.$id === row.barang_id)
       await db.updateDocument(DB, C.BARANG, row.barang_id, {
-        stok_sekarang: (barang?.stok_sekarang || 0) + jumlah,
+        stok_sekarang: ri((barang?.stok_sekarang || 0) + jumlah),
       })
     }
 
@@ -383,7 +386,7 @@ const savePenjualan = async () => {
     const rencana = []   // { row, batches, alokasi, hpp_total, hpp_satuan_rata }
     for (const row of d.rows) {
       const batches = await getAktifBatch(row.barang_id)
-      const { hpp_total, hpp_satuan_rata, alokasi, kurang } = hitungHppFifo(batches, row.jumlah)
+      const { hpp_total, hpp_satuan_rata, alokasi, kurang } = hitungHppFifo(batches, ri(row.jumlah))
       if (kurang > 0) {
         const nm = S.data.barang.find(b=>b.$id===row.barang_id)?.nama_barang || row.barang_id
         toast(`Stok ${nm} tidak mencukupi (kurang ${fmtNum(kurang)} unit).`, 'err')
@@ -393,8 +396,8 @@ const savePenjualan = async () => {
     }
 
     // --- Hitung total header ---
-    const totalJual = rencana.reduce((s,x) => s + x.row.jumlah * x.row.harga_jual, 0)
-    const totalHpp  = rencana.reduce((s,x) => s + x.hpp_total, 0)
+    const totalJual = rf(rencana.reduce((s,x) => s + ri(x.row.jumlah) * rf(x.row.harga_jual), 0))
+    const totalHpp  = rf(rencana.reduce((s,x) => s + x.hpp_total, 0))
 
     // 1. Simpan header penjualan
     const header = await db.createDocument(DB, C.PENJUALAN, ID.unique(), {
@@ -404,39 +407,43 @@ const savePenjualan = async () => {
       keterangan        : d.header.keterangan || '',
       total_harga_jual  : totalJual,
       total_harga_pokok : totalHpp,
-      laba_kotor        : totalJual - totalHpp,
+      laba_kotor        : rf(totalJual - totalHpp),
     })
 
     // 2. Proses per baris
     for (const { row, alokasi, hpp_total, hpp_satuan_rata } of rencana) {
-      const subtotalJual = row.jumlah * row.harga_jual
-      const subtotalHpp  = hpp_total
+      const jumlah       = ri(row.jumlah)
+      const hargaJual    = rf(row.harga_jual)
+      const subtotalJual = rf(jumlah * hargaJual)
+      const subtotalHpp  = rf(hpp_total)
+      const hppSatuan    = rf(hpp_satuan_rata)
 
       // 2a. Simpan detail_penjualan
       await db.createDocument(DB, C.DETAIL_PENJUALAN, ID.unique(), {
         penjualan_id      : header.$id,
         barang_id         : row.barang_id,
-        jumlah_keluar     : row.jumlah,
-        harga_jual_satuan : row.harga_jual,
-        hpp_satuan        : hpp_satuan_rata,
+        jumlah_keluar     : jumlah,
+        harga_jual_satuan : hargaJual,
+        hpp_satuan        : hppSatuan,
         subtotal_jual     : subtotalJual,
         subtotal_hpp      : subtotalHpp,
       })
 
       // 2b. Update sisa_stok_batch di tiap batch FIFO yang dipakai
       for (const alok of alokasi) {
-        const batch = (await db.getDocument(DB, C.DETAIL_PEMBELIAN, alok.batchId))
+        const batch = await db.getDocument(DB, C.DETAIL_PEMBELIAN, alok.batchId)
         await db.updateDocument(DB, C.DETAIL_PEMBELIAN, alok.batchId, {
-          sisa_stok_batch: batch.sisa_stok_batch - alok.qty,
+          sisa_stok_batch: ri(batch.sisa_stok_batch - alok.qty),
         })
       }
 
       // 2c. Baca saldo kartu stok terakhir
       const saldo = await getSaldoTerakhir(row.barang_id)
-      const newQty   = saldo.qty - row.jumlah
-      const newNilai = Math.max(0, saldo.nilai - subtotalHpp)
+      const newQty   = ri(saldo.qty - jumlah)
+      console.log(newQty)
+      const newNilai = rf(Math.max(0, saldo.nilai - subtotalHpp))
 
-      // 2d. Tulis baris kartu stok (KELUAR) — hpp = rata-rata FIFO dari alokasi
+      // 2d. Tulis baris kartu stok (KELUAR)
       await db.createDocument(DB, C.KARTU_STOK, ID.unique(), {
         barang_id    : row.barang_id,
         tanggal      : tgl,
@@ -446,8 +453,8 @@ const savePenjualan = async () => {
         masuk_qty    : 0,
         masuk_harga  : 0,
         masuk_total  : 0,
-        keluar_qty   : row.jumlah,
-        keluar_harga : hpp_satuan_rata,
+        keluar_qty   : jumlah,
+        keluar_harga : hppSatuan,
         keluar_total : subtotalHpp,
         saldo_qty    : newQty,
         saldo_nilai  : newNilai,
@@ -456,7 +463,7 @@ const savePenjualan = async () => {
       // 2e. Update stok barang
       const barang = S.data.barang.find(b => b.$id === row.barang_id)
       await db.updateDocument(DB, C.BARANG, row.barang_id, {
-        stok_sekarang: Math.max(0, (barang?.stok_sekarang || 0) - row.jumlah),
+        stok_sekarang: ri(Math.max(0, (barang?.stok_sekarang || 0) - jumlah)),
       })
     }
 
@@ -600,6 +607,12 @@ const fmtDate  = d => d ? new Date(d).toLocaleDateString('id-ID',{day:'2-digit',
 const genNo    = p => `${p}-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`
 const brgName  = id => S.data.barang.find(b=>b.$id===id)?.nama_barang || id
 const supName  = id => S.data.supplier.find(s=>s.$id===id)?.nama_supplier || '-'
+
+// Appwrite type safety:
+// ri() → Integer (qty, stok — WAJIB bilangan bulat, tanpa desimal)
+// rf() → Float   (harga, nilai — boleh desimal, dibulatkan 2 angka)
+const ri = n => Math.round((Number(n) || 0) * 100) / 100 // const ri = n => Math.round(Number(n) || 0)
+const rf = n => Math.round((Number(n) || 0) * 100) / 100
 
 const BULAN = ['Januari','Februari','Maret','April','Mei','Juni',
                'Juli','Agustus','September','Oktober','November','Desember']

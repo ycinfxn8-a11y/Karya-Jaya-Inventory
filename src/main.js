@@ -292,6 +292,9 @@ const savePembelian = async () => {
   if (!d.header.no_pembelian || !d.header.tanggal_pembelian) {
     toast('No. faktur & tanggal wajib diisi.', 'err'); return
   }
+  if (!d.header.supplier_id) {
+    toast('Supplier wajib dipilih.', 'err'); return
+  }
   if (!d.rows.length || d.rows.some(r => !r.barang_id || !r.jumlah || !r.harga_satuan)) {
     toast('Lengkapi semua baris barang (pilih barang, qty & harga).', 'err'); return
   }
@@ -440,7 +443,6 @@ const savePenjualan = async () => {
       // 2c. Baca saldo kartu stok terakhir
       const saldo = await getSaldoTerakhir(row.barang_id)
       const newQty   = ri(saldo.qty - jumlah)
-      console.log(newQty)
       const newNilai = rf(Math.max(0, saldo.nilai - subtotalHpp))
 
       // 2d. Tulis baris kartu stok (KELUAR)
@@ -1066,7 +1068,7 @@ const renderBarang = () => {
       <input class="si-inp" id="sch" placeholder="Cari…" value="${S.search}"/></div>
     ${items.length?`<table><thead><tr><th>Kode</th><th>Nama</th><th>Kategori</th><th>Satuan</th><th class="tr">Stok</th><th class="tr">Harga Jual</th><th>Status</th><th></th></tr></thead>
     <tbody>${items.map(b=>{
-      const pct=Math.min(100,(b.stok_sekarang/(b.stok_awal||1))*100)
+      const pct=Math.min(100,(b.stok_sekarang/(b.stok_awal||b.stok_sekarang||1))*100)
       const clr=pct>50?'var(--ac)':pct>20?'var(--go)':'var(--er)'
       return `<tr>
         <td><span class="badge bb">${b.kode_barang}</span></td>
@@ -1327,8 +1329,8 @@ const renderModal = () => {
       <div class="f"><label>Kategori</label><select id="f-kat"><option value="">Pilih…</option>
         ${['Pakan','Obat','Suplemen','Peralatan','Lainnya'].map(k=>`<option ${b.kategori===k?'selected':''} value="${k}">${k}</option>`).join('')}
       </select></div>
-      <div class="f"><label>Stok Awal</label><input type="number" id="f-sa" value="${b.stok_awal||0}" min="0" step=".01"/></div>
-      <div class="f"><label>Stok Sekarang</label><input type="number" id="f-ss" value="${b.stok_sekarang||0}" min="0" step=".01"/></div>
+      <div class="f"><label>Stok Ideal</label><input type="number" id="f-sa" value="${b.stok_awal||0}" min="0" step=".01"/></div>
+      <div class="f"><label>Stok Saat Ini</label><input type="number" id="f-ss" value="${b.stok_sekarang||0}" min="0" step=".01" disabled style="opacity:.55;cursor:not-allowed;background:var(--off)"/></div>
       <div class="f full"><label>Harga Jual (Rp)</label><input type="number" id="f-hj" value="${b.harga_jual||0}" min="0" step="100"/></div>
       <div class="f full"><label>Keterangan</label><input id="f-ket" value="${b.keterangan||''}" placeholder="Opsional"/></div>
     </div></div>${foot('msb-brg',b.$id?'Simpan Perubahan':'Tambah Barang')}`)
@@ -1361,7 +1363,7 @@ const renderModal = () => {
       <div class="fg mb3">
         <div class="f"><label>No. Faktur *</label><input id="h-nob" value="${h.no_pembelian||genNo('PB')}"/></div>
         <div class="f"><label>Tanggal *</label><input type="date" id="h-tgl" value="${h.tanggal_pembelian||new Date().toISOString().split('T')[0]}"/></div>
-        <div class="f"><label>Supplier</label><select id="h-sup"><option value="">-- Pilih Supplier --</option>${supOpts}</select></div>
+        <div class="f"><label>Supplier *</label><select id="h-sup" required><option value="">-- Pilih Supplier --</option>${supOpts}</select></div>
         <div class="f"><label>Status Bayar</label><select id="h-sts">
           <option value="lunas" ${h.status==='lunas'?'selected':''}>Lunas</option>
           <option value="hutang" ${h.status==='hutang'?'selected':''}>Hutang</option>
